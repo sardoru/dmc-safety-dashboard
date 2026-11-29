@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Car, Eye, Phone, Send, UserSearch } from 'lucide-react';
 import type { Bolo } from '../../types';
-import type { Place } from '../../lib/geo';
+import { isWithinDmcBounds, type Place } from '../../lib/geo';
 import { useBolos } from '../../context/BoloContext';
 import { useProfile } from '../../context/ProfileContext';
 import { useToast } from '../../context/ToastContext';
@@ -18,7 +18,9 @@ export default function SightingDialog({ bolo, onClose }: { bolo: Bolo; onClose:
   const { profile } = useProfile();
   const { push } = useToast();
   const [place, setPlace] = useState<Place | null>(() =>
-    profile ? { lat: profile.lat, lng: profile.lng, address: profile.address } : null,
+    profile && isWithinDmcBounds(profile.lat, profile.lng)
+      ? { lat: profile.lat, lng: profile.lng, address: profile.address }
+      : null,
   );
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);

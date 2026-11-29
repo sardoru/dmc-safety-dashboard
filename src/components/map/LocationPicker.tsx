@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { MapContainer, Marker, TileLayer, useMap, useMapEvents } from 'react-leaflet';
+import { MapContainer, Marker, Polygon, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 import { LoaderCircle, LocateFixed, Search, Store } from 'lucide-react';
 import 'leaflet/dist/leaflet.css';
 import type { Marker as LeafletMarker } from 'leaflet';
 import { useTheme } from '../../context/ThemeContext';
+import {
+  DMC_OUT_OF_BOUNDS_MESSAGE,
+  DMC_POLYGON,
+  dmcPolygonPathOptions,
+  isWithinDmcBounds,
+} from '../../constants/dmcBounds';
 import { currentPosition, DOWNTOWN_CENTER, geocode, reverseGeocode, type Place } from '../../lib/geo';
 import { cn, shortAddress } from '../../lib/format';
 import { pickIcon, tileLayerProps } from './mapIcons';
@@ -37,7 +43,11 @@ export default function LocationPicker({ value, onChange, business, className }:
   const [recenter, setRecenter] = useState<{ lat: number; lng: number; n: number } | null>(null);
 
   const placeSeq = useRef(0);
-  const place = async (lat: number, lng: number, address?: string) => {
+  const place = async (lat: number, lng: number, address?: string): Promise<boolean> => {
+    if (!isWithinDmcBounds(lat, lng)) {
+      setError(DMC_OUT_OF_BOUNDS_MESSAGE);
+      return false;
+    }
     setError('');
     const seq = ++placeSeq.current;
     onChange({ lat, lng, address });
@@ -47,6 +57,7 @@ export default function LocationPicker({ value, onChange, business, className }:
       // late answer for this one.
       if (found && seq === placeSeq.current) onChange({ lat, lng, address: found });
     }
+    return true;
   };
 
   const fly = (lat: number, lng: number) => setRecenter((r) => ({ lat, lng, n: (r?.n ?? 0) + 1 }));
@@ -57,8 +68,8 @@ export default function LocationPicker({ value, onChange, business, className }:
     setError('');
     const found = await geocode(query);
     setBusy(null);
-    if (!found) {
-      setError('Couldn’t find that place — try a cross street, e.g. “Main St and Union Ave”.');
+    if (!found || !isWithinDmcBounds(found.lat, found.lng)) {
+      setError('Couldn’t find that place inside the Downtown Memphis (DMC) district — try a downtown cross street, e.g. “Main St and Union Ave”.');
       return;
     }
     fly(found.lat, found.lng);
@@ -70,6 +81,10 @@ export default function LocationPicker({ value, onChange, business, className }:
     setError('');
     try {
       const p = await currentPosition();
+      if (!isWithinDmcBounds(p.lat, p.lng)) {
+        setError('Your current location is outside the Downtown Memphis (DMC) district. Tap inside the outlined district or search a downtown street.');
+        return;
+      }
       fly(p.lat, p.lng);
       void place(p.lat, p.lng);
     } catch (err) {
@@ -81,6 +96,10 @@ export default function LocationPicker({ value, onChange, business, className }:
 
   const atBusiness = () => {
     if (!business) return;
+    if (!isWithinDmcBounds(business.lat, business.lng)) {
+      setError(DMC_OUT_OF_BOUNDS_MESSAGE);
+      return;
+    }
     fly(business.lat, business.lng);
     void place(business.lat, business.lng, business.address);
   };
@@ -138,6 +157,11 @@ export default function LocationPicker({ value, onChange, business, className }:
       <div className="relative h-64 overflow-hidden rounded-2xl border border-line sm:h-72">
         <MapContainer center={value ? [value.lat, value.lng] : DOWNTOWN_CENTER} zoom={value ? 17 : 15} className="h-full w-full">
           <TileLayer key={theme} {...tileLayerProps(theme === 'dark')} />
+          <Polygon
+            positions={DMC_POLYGON}
+            pathOptions={dmcPolygonPathOptions(theme === 'dark', true)}
+            interactive={false}
+          />
           <ClickToPlace onPick={(lat, lng) => void place(lat, lng)} />
           <Recenter target={recenter} />
           {value && (
@@ -147,7 +171,13 @@ export default function LocationPicker({ value, onChange, business, className }:
               draggable
               eventHandlers={{
                 dragend: (e) => {
-                  const { lat, lng } = (e.target as LeafletMarker).getLatLng();
+                  const marker = e.target as LeafletMarker;
+                  const { lat, lng } = marker.getLatLng();
+                  if (!isWithinDmcBounds(lat, lng)) {
+                    marker.setLatLng([value.lat, value.lng]);
+                    setError(DMC_OUT_OF_BOUNDS_MESSAGE);
+                    return;
+                  }
                   void place(lat, lng);
                 },
               }}
@@ -155,8 +185,8 @@ export default function LocationPicker({ value, onChange, business, className }:
           )}
         </MapContainer>
         {!value && (
-          <div className="pointer-events-none absolute bottom-3 left-1/2 z-[500] -translate-x-1/2 rounded-full bg-navy-900/80 px-3 py-1.5 text-[12px] font-medium text-white">
-            Tap the map to drop a pin
+          <div className="pointer-events-none absolute bottom-3 left-1/2 z-[500] -translate-x-1/2 whitespace-nowrap rounded-full bg-navy-900/80 px-3 py-1.5 text-[12px] font-medium text-white">
+            Tap inside the outlined district to drop a pin
           </div>
         )}
       </div>

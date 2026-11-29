@@ -58,7 +58,8 @@ create table if not exists public.reports (
   lng             double precision not null,
   status          text not null default 'active' check (status in ('active','acknowledged','resolved')),
   acknowledged_by uuid[] not null default '{}',
-  created_at      timestamptz not null default now()
+  created_at      timestamptz not null default now(),
+  constraint check_dmc_lat_lng check (lat between 35.125 and 35.165 and lng between -90.070 and -90.035)
 );
 
 create index if not exists reports_created_at_idx on public.reports (created_at desc);

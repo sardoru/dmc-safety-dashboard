@@ -7,7 +7,7 @@ import { useToast } from '../../context/ToastContext';
 import { useDictation } from '../../hooks/useDictation';
 import { useNow } from '../../hooks/useNow';
 import { apiFetch } from '../../lib/api';
-import { geocode } from '../../lib/geo';
+import { geocode, isWithinDmcBounds } from '../../lib/geo';
 import { categoryMeta } from '../../lib/taxonomy';
 import { cn } from '../../lib/format';
 import type { CapturedReport } from '../../lib/live';
@@ -81,7 +81,12 @@ export default function ReportForm({ draft, setDraft, profile, onReview }: Repor
   const update = (patch: Partial<ReportDraft>) => setDraft((d) => ({ ...d, ...patch }));
   const meta = draft.category ? categoryMeta(draft.category) : null;
 
-  const canNext = step === 'what' ? Boolean(draft.category) : step === 'where' ? Boolean(draft.place) : true;
+  const canNext =
+    step === 'what'
+      ? Boolean(draft.category)
+      : step === 'where'
+        ? Boolean(draft.place && isWithinDmcBounds(draft.place.lat, draft.place.lng))
+        : true;
   const next = () => {
     if (idx < STEPS.length - 1) setStep(STEPS[idx + 1].key);
     else {
@@ -101,6 +106,7 @@ export default function ReportForm({ draft, setDraft, profile, onReview }: Repor
       });
       let place = draft.place;
       if (!place && r.location_hint) place = await geocode(r.location_hint);
+      const unmatchedLocation = !draft.place && Boolean(r.location_hint) && !place;
       setDraft((d) => {
         // Without a structured answer (no AI key, unreadable reply) keep
         // everything the reporter chose; only the text is saved.
@@ -108,7 +114,15 @@ export default function ReportForm({ draft, setDraft, profile, onReview }: Repor
         const merged = organizeInto(d, r);
         return { ...merged, place: d.place ?? place ?? merged.place };
       });
-      push({ title: r.structured ? 'Organized your notes' : 'Saved your description', body: r.structured ? 'Check the category, people and vehicles it found.' : undefined, tone: 'success' });
+      push({
+        title: r.structured ? 'Organized your notes' : 'Saved your description',
+        body: unmatchedLocation
+          ? `Couldn’t match “${r.location_hint}” inside the Downtown Memphis (DMC) district — pin the spot on the Where step.`
+          : r.structured
+            ? 'Check the category, people and vehicles it found.'
+            : undefined,
+        tone: unmatchedLocation ? 'warning' : 'success',
+      });
     } catch (err) {
       push({ title: 'Couldn’t organize the description', body: err instanceof Error ? err.message : undefined, tone: 'warning' });
     } finally {

@@ -4,6 +4,7 @@ import 'leaflet/dist/leaflet.css';
 import { useTheme } from '../../context/ThemeContext';
 import { useNow } from '../../hooks/useNow';
 import type { PublicIncident } from '../../hooks/usePublicIncidents';
+import { dmcPolygonPathOptions } from '../../constants/dmcBounds';
 import { DOWNTOWN_CENTER, DOWNTOWN_CORE, jitter } from '../../lib/geo';
 import { categoryMeta, PRIORITIES, STATUSES } from '../../lib/taxonomy';
 import { cn, timeAgo } from '../../lib/format';
@@ -59,7 +60,7 @@ export default function PublicIncidentMap({
         <AutoResize />
         <Polygon
           positions={DOWNTOWN_CORE}
-          pathOptions={{ color: '#c5a55a', weight: 1.5, dashArray: '6 6', fillColor: '#c5a55a', fillOpacity: dark ? 0.04 : 0.05 }}
+          pathOptions={dmcPolygonPathOptions(dark)}
           interactive={false}
         />
         {showMpd && <MpdLayer feed={mpd} selected={mpdSelected} onSelect={onMpdSelect} />}

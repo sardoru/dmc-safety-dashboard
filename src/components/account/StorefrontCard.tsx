@@ -32,14 +32,14 @@ function savedToast(created: boolean, pin: PinOutcome, address: string, demo: bo
   if (pin === 'approximate') {
     return {
       title: created ? 'Storefront registered — approximate pin' : 'Saved — approximate pin',
-      body: `We couldn’t find “${where}” on the map, so you’re pinned at the center of downtown for now. Add the street number and save again.${local}`,
+      body: `We couldn’t find “${where}” inside the Downtown Memphis (DMC) district, so you’re pinned at the center of downtown for now. Add the downtown street number and save again.${local}`,
       tone: 'warning',
     };
   }
   if (pin === 'kept') {
     return {
       title: 'Saved — map pin unchanged',
-      body: `We couldn’t find “${where}” on the map, so your pin stays where it was. Check the street number and try again.${local}`,
+      body: `We couldn’t find “${where}” inside the Downtown Memphis (DMC) district, so your pin stays where it was. Check the downtown street number and try again.${local}`,
       tone: 'warning',
     };
   }

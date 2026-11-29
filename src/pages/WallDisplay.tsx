@@ -7,6 +7,7 @@ import { LogoMark } from '../components/brand/Logo';
 import { AutoResize } from '../components/map/IncidentMap';
 import { incidentIcon, tileLayerProps } from '../components/map/mapIcons';
 import { displayKeyFromLocation, useWallFeed, WALL_REFRESH_MS, type WallCounts, type WallItem } from '../hooks/useWallFeed';
+import { dmcPolygonPathOptions } from '../constants/dmcBounds';
 import { DOWNTOWN_CENTER, DOWNTOWN_CORE } from '../lib/geo';
 import { categoryMeta, PRIORITIES, STATUSES } from '../lib/taxonomy';
 import { cn, timeAgo } from '../lib/format';
@@ -145,7 +146,7 @@ function WallMap({ items, now }: { items: WallItem[]; now: number }) {
       <FitReports items={items} maxZoom={big ? 17 : 16} />
       <Polygon
         positions={DOWNTOWN_CORE}
-        pathOptions={{ color: '#c5a55a', weight: 1.5, dashArray: '6 6', fillColor: '#c5a55a', fillOpacity: 0.04 }}
+        pathOptions={dmcPolygonPathOptions(true)}
         interactive={false}
       />
       {ordered.map((i) => (

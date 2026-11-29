@@ -23,7 +23,17 @@ import {
 } from '../src/lib/incidentRows.ts';
 import { applyFeedChange, mergeFeeds } from '../src/lib/feed.ts';
 import { DOWNTOWN_CORE as API_DOWNTOWN_CORE, mpdAddress } from '../api/_lib/mpd.ts';
-import { DOWNTOWN_CORE } from '../src/lib/geo.ts';
+import {
+  DMC_BOUNDS,
+  DMC_POLYGON,
+  DMC_VIEWBOX,
+  DOWNTOWN_CENTER,
+  DOWNTOWN_CORE,
+  geocode,
+  isWithinDmcBounds,
+} from '../src/lib/geo.ts';
+import { DEMO_BUSINESSES } from '../src/data/demo.ts';
+import { emptyDraft, validateDraft } from '../src/components/report/draft.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
@@ -1299,6 +1309,7 @@ async function main() {
   );
 
   await mpdChecks();
+  await dmcBoundsChecks();
 
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
@@ -1946,6 +1957,109 @@ async function mpdChecks() {
 
   delete process.env.MPD_LAYER;
   upstream = () => null;
+}
+
+// ---------------------------------------------------------------- DMC boundary geofencing & bounded geocoding
+async function dmcBoundsChecks() {
+  console.log('dmc district bounds & geocoding');
+  check(
+    'DMC_BOUNDS matches canonical CBID bounding box and Nominatim viewbox',
+    DMC_BOUNDS.NORTH === 35.161 &&
+      DMC_BOUNDS.SOUTH === 35.127 &&
+      DMC_BOUNDS.WEST === -90.065 &&
+      DMC_BOUNDS.EAST === -90.038 &&
+      DMC_VIEWBOX === '-90.065,35.161,-90.038,35.127',
+    { DMC_BOUNDS, DMC_VIEWBOX },
+  );
+  check(
+    'DMC_POLYGON matches DOWNTOWN_CORE and API_DOWNTOWN_CORE',
+    JSON.stringify(DMC_POLYGON) === JSON.stringify(DOWNTOWN_CORE) &&
+      JSON.stringify(DMC_POLYGON) === JSON.stringify(API_DOWNTOWN_CORE),
+  );
+  check(
+    'every DMC_POLYGON vertex is inside the database CHECK constraint range (35.125..35.165, -90.070..-90.035)',
+    DMC_POLYGON.every(([lat, lng]) => lat >= 35.125 && lat <= 35.165 && lng >= -90.07 && lng <= -90.035),
+    DMC_POLYGON,
+  );
+  check(
+    'isWithinDmcBounds accepts downtown center, landmarks, vertices, and every demo business',
+    isWithinDmcBounds(DOWNTOWN_CENTER[0], DOWNTOWN_CENTER[1]) &&
+      isWithinDmcBounds(35.1391, -90.0524) && // Beale St
+      isWithinDmcBounds(35.1542, -90.0491) && // Pinch District
+      DMC_POLYGON.every(([lat, lng]) => isWithinDmcBounds(lat, lng)) &&
+      DEMO_BUSINESSES.every((b) => isWithinDmcBounds(b.lat, b.lng)),
+  );
+  check(
+    'isWithinDmcBounds rejects out-of-district coordinates (Midtown, East Memphis, river, West Memphis, non-finite)',
+    !isWithinDmcBounds(35.138, -89.99) && // Midtown
+      !isWithinDmcBounds(35.117, -89.89) && // East Memphis
+      !isWithinDmcBounds(35.146, -90.184) && // West Memphis, AR
+      !isWithinDmcBounds(35.175, -90.05) && // North of A.W. Willis
+      !isWithinDmcBounds(35.115, -90.05) && // South of Crump
+      !isWithinDmcBounds(35.145, -90.064) && // Inside bbox west edge but outside polygon (river)
+      !isWithinDmcBounds(NaN, -90.05) &&
+      !isWithinDmcBounds(35.145, Infinity),
+  );
+
+  // Bounded Nominatim geocoding
+  const nominatim = (url: string) => url.startsWith('https://nominatim.openstreetmap.org/search');
+  calls.length = 0;
+  upstream = (url) =>
+    nominatim(url)
+      ? json(200, [
+          { lat: '35.1450', lon: '-90.0640', display_name: 'Mississippi River (outside polygon)' },
+          { lat: '35.1433', lon: '-90.0521', display_name: '115 S Main St, Memphis, TN' },
+        ])
+      : null;
+  const hit = await geocode('115 S Main St');
+  const req = calls.find((c) => nominatim(c.url));
+  const params = new URL(req?.url ?? 'https://example.invalid').searchParams;
+  check(
+    'geocode sends bounded=1 and DMC viewbox to Nominatim',
+    params.get('bounded') === '1' && params.get('viewbox') === DMC_VIEWBOX,
+    { url: req?.url },
+  );
+  check(
+    'geocode skips out-of-polygon candidates and returns the first in-district match',
+    hit?.lat === 35.1433 && hit?.lng === -90.0521 && hit?.address === '115 S Main St, Memphis, TN',
+    hit,
+  );
+
+  calls.length = 0;
+  upstream = (url) =>
+    nominatim(url)
+      ? json(200, [{ lat: '35.1380', lon: '-89.9900', display_name: 'Midtown, Memphis, TN' }])
+      : null;
+  const rejected = await geocode('Cooper St');
+  check('geocode rejects results outside DMC bounds (returns null)', rejected === null, rejected);
+  upstream = () => null;
+
+  // Draft validation guard
+  const badDraft = {
+    ...emptyDraft('form'),
+    category: 'theft' as const,
+    description: 'Out of district test',
+    place: { lat: 35.138, lng: -89.99, address: 'Midtown, Memphis, TN' },
+  };
+  const badIssues = validateDraft(badDraft);
+  check(
+    'validateDraft flags out-of-district coordinates on place',
+    badIssues.some((i) => i.field === 'place' && /DMC/i.test(i.message)),
+    badIssues,
+  );
+
+  const okDraft = {
+    ...badDraft,
+    place: { lat: 35.1433, lng: -90.0521, address: '115 S Main St, Memphis, TN' },
+  };
+  check('validateDraft accepts in-district coordinates', validateDraft(okDraft).length === 0, validateDraft(okDraft));
+
+  // Database migration CHECK constraint
+  const sqlInit = readFileSync(resolve(ROOT, 'supabase/migrations/0001_init.sql'), 'utf8');
+  const sql0009 = readFileSync(resolve(ROOT, 'supabase/migrations/0009_dmc_bounds_check.sql'), 'utf8');
+  const checkRe = /constraint\s+check_dmc_lat_lng\s+check\s*\(\s*lat\s+between\s+35\.125\s+and\s+35\.165\s+and\s+lng\s+between\s+-90\.070\s+and\s+-90\.035\s*\)/i;
+  check('0001_init.sql defines check_dmc_lat_lng on reports', checkRe.test(sqlInit));
+  check('0009_dmc_bounds_check.sql idempotently adds check_dmc_lat_lng for existing DBs', checkRe.test(sql0009));
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

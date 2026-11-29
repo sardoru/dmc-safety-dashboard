@@ -4,7 +4,7 @@ import type { CategoryKey, Incident, Priority, UserProfile } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { useIncidents } from '../../context/IncidentContext';
 import { useVoice } from '../../context/VoiceContext';
-import { geocode } from '../../lib/geo';
+import { geocode, isWithinDmcBounds } from '../../lib/geo';
 import { CATEGORIES, PRIORITIES, PRIORITY_LIST, suggestPriority } from '../../lib/taxonomy';
 import { cn } from '../../lib/format';
 import LocationPicker from '../map/LocationPicker';
@@ -43,18 +43,25 @@ export default function ReviewSubmit({ draft, setDraft, profile, onBack, onSubmi
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [showIssues, setShowIssues] = useState(false);
+  const [unmatchedHint, setUnmatchedHint] = useState<string | null>(null);
   const officer = role === 'officer' || role === 'admin';
   const update = (patch: Partial<ReportDraft>) => setDraft((d) => ({ ...d, ...patch }));
   const ai = (f: string) => draft.aiFields.includes(f);
 
-  // A location the interviewer heard but nobody pinned: try to place it.
+  // A location the interviewer heard but nobody pinned: try to place it within DMC bounds.
   const hint = draft.locationHint;
   const needsPin = !draft.place && Boolean(hint);
   useEffect(() => {
     if (!needsPin || !hint) return;
     let cancelled = false;
     void geocode(hint).then((p) => {
-      if (!cancelled && p) setDraft((d) => (d.place ? d : { ...d, place: p }));
+      if (cancelled) return;
+      if (p && isWithinDmcBounds(p.lat, p.lng)) {
+        setUnmatchedHint(null);
+        setDraft((d) => (d.place ? d : { ...d, place: p }));
+      } else {
+        setUnmatchedHint(hint);
+      }
     });
     return () => {
       cancelled = true;
@@ -122,12 +129,16 @@ export default function ReviewSubmit({ draft, setDraft, profile, onBack, onSubmi
         </Block>
 
         <Block title="Where" ai={ai('place')}>
-          {hint && (
+          {hint && !draft.place && unmatchedHint === hint ? (
+            <Banner tone="warning" title="Location not matched inside DMC district" className="mb-3">
+              Couldn’t match “{hint}” inside the Downtown Memphis (DMC) district boundary. Drop a pin inside the outlined area on the map or search a downtown cross street.
+            </Banner>
+          ) : hint ? (
             <p className="mb-2 text-[13px] text-muted">
               You said: <span className="font-medium text-ink">“{hint}”</span>
               {!draft.place && ' — finding it on the map…'}
             </p>
-          )}
+          ) : null}
           <LocationPicker
             value={draft.place}
             onChange={(place) => update({ place })}

@@ -1,21 +1,22 @@
 /** Downtown Memphis geography helpers (geocoding via OpenStreetMap Nominatim). */
+import {
+  DMC_BOUNDS,
+  DMC_CENTER,
+  DMC_OUT_OF_BOUNDS_MESSAGE,
+  DMC_POLYGON,
+  DMC_VIEWBOX,
+  isWithinDmcBounds,
+} from '../constants/dmcBounds';
 
-export const DOWNTOWN_CENTER: [number, number] = [35.1446, -90.0509];
+export { DMC_BOUNDS, DMC_OUT_OF_BOUNDS_MESSAGE, DMC_POLYGON, DMC_VIEWBOX, isWithinDmcBounds };
+
+export const DOWNTOWN_CENTER: [number, number] = DMC_CENTER;
 
 /**
- * Approximate outline of the downtown core, river to Danny Thomas Blvd and
- * Crump Blvd to A.W. Willis Ave. Context only — not a legal boundary.
+ * Canonical outline of the Downtown Memphis Commission (DMC) district,
+ * river to Danny Thomas Blvd and E.H. Crump Blvd to A.W. Willis Ave.
  */
-export const DOWNTOWN_CORE: [number, number][] = [
-  [35.1612, -90.0545],
-  [35.1622, -90.0446],
-  [35.1588, -90.0398],
-  [35.1381, -90.0396],
-  [35.1262, -90.0436],
-  [35.1263, -90.0596],
-  [35.1371, -90.0618],
-  [35.1503, -90.0604],
-];
+export const DOWNTOWN_CORE: [number, number][] = DMC_POLYGON;
 
 export interface Place {
   lat: number;
@@ -41,22 +42,31 @@ export function formatDistance(miles: number): string {
 }
 
 const NOMINATIM = 'https://nominatim.openstreetmap.org';
-// Bias forward geocoding to the downtown area.
-const VIEWBOX = '-90.075,35.170,-90.025,35.115';
 
+/**
+ * Geocode a street, intersection, or landmark strictly within the DMC district.
+ * Returns null if no match is found inside `DMC_POLYGON`.
+ */
 export async function geocode(query: string): Promise<Place | null> {
   const q = query.trim();
   if (!q) return null;
   try {
     const res = await fetch(
-      `${NOMINATIM}/search?format=json&limit=1&viewbox=${VIEWBOX}&bounded=0&q=${encodeURIComponent(
+      `${NOMINATIM}/search?format=json&limit=5&viewbox=${DMC_VIEWBOX}&bounded=1&q=${encodeURIComponent(
         /memphis/i.test(q) ? q : `${q}, Memphis, TN`,
       )}`,
       { headers: { Accept: 'application/json' } },
     );
+    if (!res.ok) return null;
     const data = (await res.json()) as { lat: string; lon: string; display_name: string }[];
-    if (data?.length) {
-      return { lat: parseFloat(data[0].lat), lng: parseFloat(data[0].lon), address: data[0].display_name };
+    if (Array.isArray(data)) {
+      for (const hit of data) {
+        const lat = parseFloat(hit.lat);
+        const lng = parseFloat(hit.lon);
+        if (isWithinDmcBounds(lat, lng)) {
+          return { lat, lng, address: hit.display_name };
+        }
+      }
     }
   } catch {
     /* offline or rate-limited */

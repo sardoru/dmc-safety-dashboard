@@ -5,6 +5,7 @@ import 'leaflet/dist/leaflet.css';
 import type { Bolo, Business, Incident } from '../../types';
 import { useTheme } from '../../context/ThemeContext';
 import { useMpdIncidents } from '../../hooks/useMpdIncidents';
+import { dmcPolygonPathOptions } from '../../constants/dmcBounds';
 import { DOWNTOWN_CENTER, DOWNTOWN_CORE, jitter } from '../../lib/geo';
 import { PRIORITIES, categoryMeta } from '../../lib/taxonomy';
 import { cn, shortAddress } from '../../lib/format';
@@ -119,7 +120,7 @@ export default function IncidentMap({
         {layers.district && (
           <Polygon
             positions={DOWNTOWN_CORE}
-            pathOptions={{ color: '#c5a55a', weight: 1.5, dashArray: '6 6', fillColor: '#c5a55a', fillOpacity: dark ? 0.04 : 0.05 }}
+            pathOptions={dmcPolygonPathOptions(dark)}
             interactive={false}
           />
         )}
