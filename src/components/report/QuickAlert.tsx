@@ -6,7 +6,7 @@ import { useIncidents } from '../../context/IncidentContext';
 import { useVoice } from '../../context/VoiceContext';
 import { categoryMeta, suggestPriority } from '../../lib/taxonomy';
 import { shortAddress } from '../../lib/format';
-import type { Place } from '../../lib/geo';
+import { isWithinDmcBounds, type Place } from '../../lib/geo';
 import LocationPicker from '../map/LocationPicker';
 import { Button } from '../ui/Button';
 import { Banner } from '../ui/Feedback';
@@ -27,8 +27,11 @@ export default function QuickAlert({ profile, onSubmitted }: QuickAlertProps) {
   const { unlock } = useVoice();
   const [category, setCategory] = useState<CategoryKey | null>(null);
   const [note, setNote] = useState('');
-  const [place, setPlace] = useState<Place | null>(() => businessPlace(profile));
-  const [changing, setChanging] = useState(!profile);
+  const [place, setPlace] = useState<Place | null>(() => {
+    const bp = businessPlace(profile);
+    return bp && isWithinDmcBounds(bp.lat, bp.lng) ? bp : null;
+  });
+  const [changing, setChanging] = useState(() => !profile || !isWithinDmcBounds(profile.lat, profile.lng));
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const officer = role === 'officer' || role === 'admin';

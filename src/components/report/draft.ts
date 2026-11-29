@@ -10,6 +10,7 @@ import type {
 } from '../../types';
 import type { CapturedReport, CapturedSubject, CapturedVehicle } from '../../lib/live';
 import type { Place } from '../../lib/geo';
+import { DMC_OUT_OF_BOUNDS_MESSAGE, isWithinDmcBounds } from '../../constants/dmcBounds';
 import { categoryFromLabel, categoryMeta, isCategoryKey, suggestPriority, toPriority } from '../../lib/taxonomy';
 import { generateId, shortAddress } from '../../lib/format';
 
@@ -245,6 +246,9 @@ export function validateDraft(d: ReportDraft): DraftIssue[] {
   const issues: DraftIssue[] = [];
   if (!d.category) issues.push({ field: 'category', message: 'Pick what kind of incident this is.' });
   if (!d.place) issues.push({ field: 'place', message: 'Pin where it happened on the map.' });
+  else if (!isWithinDmcBounds(d.place.lat, d.place.lng)) {
+    issues.push({ field: 'place', message: DMC_OUT_OF_BOUNDS_MESSAGE });
+  }
   if (!d.description.trim() && !d.title.trim() && !d.subjects.length && !d.vehicles.length) {
     issues.push({ field: 'description', message: 'Add a short description of what you saw.' });
   }

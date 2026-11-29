@@ -30,6 +30,7 @@ import {
   type ReportRow,
   type UpdateRow,
 } from '../lib/incidentRows';
+import { DMC_OUT_OF_BOUNDS_MESSAGE, isWithinDmcBounds } from '../constants/dmcBounds';
 import { applyFeedChange, mergeFeeds, sortIncidents, type FeedChange } from '../lib/feed';
 import { generateId, incidentRef } from '../lib/format';
 import { photosToDataUrls, uploadReportPhotos } from '../lib/media';
@@ -430,6 +431,9 @@ export function IncidentProvider({ children }: { children: ReactNode }) {
   // ── Create ──────────────────────────────────────────────────────────────
   const createIncident = useCallback(
     async (input: NewIncidentInput): Promise<Incident> => {
+      if (!isWithinDmcBounds(input.lat, input.lng)) {
+        throw new Error(DMC_OUT_OF_BOUNDS_MESSAGE);
+      }
       const me = meRef.current;
       const via =
         input.kind === 'voice' ? 'by voice interview' : input.kind === 'quick' ? 'as a quick alert' : 'via the report form';
