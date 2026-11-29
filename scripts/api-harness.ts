@@ -422,6 +422,17 @@ async function main() {
   delete process.env.SEND_EMAIL_HOOK_SECRET;
   r = await runHook({});
   check('no secret configured → 503 (fails closed)', r.statusCode === 503, r.data);
+  process.env.SEND_EMAIL_HOOK_SECRET = '   ';
+  r = await runHook({});
+  check('blank secret configured → 503 (fails closed)', r.statusCode === 503, r.data);
+  process.env.SEND_EMAIL_HOOK_SECRET = 'v1,whsec_';
+  const emptyKeyTs = nowSec();
+  r = await runHook({
+    'webhook-id': 'msg_empty',
+    'webhook-timestamp': String(emptyKeyTs),
+    'webhook-signature': `v1,${createHmac('sha256', Buffer.alloc(0)).update(`msg_empty.${emptyKeyTs}.${hookBody}`).digest('base64')}`,
+  });
+  check('empty decoded secret key → 401', r.statusCode === 401, r.data);
   process.env.SEND_EMAIL_HOOK_SECRET = `v1,whsec_${hookKey.toString('base64')}`;
   const stale = nowSec() - 600;
   r = await runHook({ 'webhook-id': 'msg_1', 'webhook-timestamp': String(stale), 'webhook-signature': sign('msg_1', stale) });
@@ -434,7 +445,7 @@ async function main() {
   const fresh = nowSec();
   r = await runHook({ 'webhook-id': 'msg_3', 'webhook-timestamp': String(fresh), 'webhook-signature': sign('msg_3', fresh) });
   check('fresh valid signature → 200, one email sent', r.statusCode === 200 && calls.filter((c) => c.url.startsWith('https://api.resend.com/')).length === 1, { s: r.statusCode, d: r.data });
-  const resendBody = () => (calls.find((c) => c.url.startsWith('https://api.resend.com/'))?.body ?? {}) as { from?: string; reply_to?: string | string[] };
+  const resendBody = () => (calls.find((c) => c.url.startsWith('https://api.resend.com/'))?.body ?? {}) as { from?: string; reply_to?: string | string[]; text?: string; html?: string };
   check('no EMAIL_REPLY_TO → no reply-to header', resendBody().reply_to === undefined, resendBody());
   process.env.EMAIL_FROM = 'Core Downtown Memphis Safety <safety@901safety.com>';
   process.env.EMAIL_REPLY_TO = ' help@downtown.test ';
@@ -443,6 +454,42 @@ async function main() {
   r = await runHook({ 'webhook-id': 'msg_4', 'webhook-timestamp': String(fresh2), 'webhook-signature': sign('msg_4', fresh2) });
   const withReply = resendBody();
   check('EMAIL_FROM is the sender and EMAIL_REPLY_TO the reply-to', withReply.from === 'Core Downtown Memphis Safety <safety@901safety.com>' && [withReply.reply_to].flat().includes('help@downtown.test'), withReply);
+
+  const runHookPayload = async (emailData: Record<string, unknown>) => {
+    const body = JSON.stringify({ user: { email: 'owner@shop.test' }, email_data: emailData });
+    const ts = nowSec();
+    const id = `msg_redir_${ts}_${Math.random()}`;
+    const sig = `v1,${createHmac('sha256', hookKey).update(`${id}.${ts}.${body}`).digest('base64')}`;
+    calls.length = 0;
+    const res = new MockRes();
+    await hook({ method: 'POST', headers: { 'webhook-id': id, 'webhook-timestamp': String(ts), 'webhook-signature': sig }, body, query: {} } as never, res as never);
+    return { res, sent: resendBody() };
+  };
+
+  process.env.SITE_URL = 'https://www.901safety.com';
+  let redir = await runHookPayload({ token_hash: 'th_123', email_action_type: 'magiclink', redirect_to: 'https://evil.example/steal' });
+  check('untrusted redirect_to falls back to SITE_URL/auth/callback', redir.res.statusCode === 200 && (redir.sent.text ?? '').includes('https://www.901safety.com/auth/callback?token_hash=th_123&type=magiclink') && !(redir.sent.html ?? '').includes('evil.example'), redir.sent.text);
+  for (const bad of [
+    'https://memphisdowntown.com.evil.example/auth/callback',
+    'https://evil.example@memphisdowntown.com/auth/callback',
+    'javascript:alert(1)',
+    'http://www.901safety.com/auth/callback',
+    'http://localhost:5173/auth/callback',
+  ]) {
+    redir = await runHookPayload({ token_hash: 'th_123', email_action_type: 'magiclink', redirect_to: bad });
+    check(`disallowed redirect_to (${bad}) falls back safely`, redir.res.statusCode === 200 && (redir.sent.text ?? '').includes('https://www.901safety.com/auth/callback?token_hash=th_123&type=magiclink'), redir.sent.text);
+  }
+  redir = await runHookPayload({ token_hash: 'th_123', email_action_type: 'magiclink', redirect_to: 'https://memphisdowntown.com/auth/callback?next=/map' });
+  check('approved memphisdowntown.com redirect_to is preserved', redir.res.statusCode === 200 && (redir.sent.text ?? '').includes('https://memphisdowntown.com/auth/callback?next=%2Fmap&token_hash=th_123&type=magiclink'), redir.sent.text);
+  process.env.SITE_URL = 'https://dmc-safety-dashboard.vercel.app';
+  redir = await runHookPayload({ token_hash: 'th_123', email_action_type: 'magiclink', redirect_to: 'https://dmc-safety-dashboard.vercel.app/auth/callback' });
+  check('configured SITE_URL host redirect_to is preserved', redir.res.statusCode === 200 && (redir.sent.text ?? '').includes('https://dmc-safety-dashboard.vercel.app/auth/callback?token_hash=th_123&type=magiclink'), redir.sent.text);
+  delete process.env.SITE_URL;
+  redir = await runHookPayload({ token_hash: 'th_123', email_action_type: 'magiclink', redirect_to: 'http://localhost:5173/auth/callback' });
+  check('localhost redirect_to allowed in local dev when SITE_URL is unset', redir.res.statusCode === 200 && (redir.sent.text ?? '').includes('http://localhost:5173/auth/callback?token_hash=th_123&type=magiclink'), redir.sent.text);
+  redir = await runHookPayload({ token_hash: 'th_123', email_action_type: 'magiclink', site_url: 'https://evil.example' });
+  check('untrusted payload site_url is ignored when SITE_URL is unset', redir.res.statusCode === 200 && !(redir.sent.html ?? '').includes('evil.example'), redir.sent.text);
+
   delete process.env.EMAIL_FROM;
   delete process.env.EMAIL_REPLY_TO;
   delete process.env.RESEND_API_KEY;
