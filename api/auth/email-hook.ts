@@ -26,12 +26,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return sendError(res, 405, 'Method not allowed');
   }
 
-  const raw = await readRawBody(req);
-
-  // Fail closed: without the secret anyone could make us send branded
+  // Fail closed: without a configured secret anyone could make us send branded
   // sign-in emails that point wherever they like.
-  const secret = process.env.SEND_EMAIL_HOOK_SECRET;
+  const secret = process.env.SEND_EMAIL_HOOK_SECRET?.trim();
   if (!secret) return sendError(res, 503, 'Email hook is not configured');
+
+  const raw = await readRawBody(req);
   if (!verifyStandardWebhook(raw, req.headers, secret)) {
     return sendError(res, 401, 'Invalid webhook signature');
   }
@@ -49,11 +49,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return sendError(res, 400, 'Missing user email or token');
   }
 
-  const site = (process.env.SITE_URL || data.site_url || '').replace(/\/$/, '');
-  const base = data.redirect_to || `${site}/auth/callback`;
-  const url = `${base}${base.includes('?') ? '&' : '?'}token_hash=${encodeURIComponent(
-    data.token_hash,
-  )}&type=${encodeURIComponent(data.email_action_type)}`;
+  const configuredSiteUrl = parseConfiguredSiteUrl();
+  const safeSite = configuredSiteUrl
+    ? configuredSiteUrl.origin
+    : sanitizeOrigin(data.site_url, configuredSiteUrl);
+  const fallback = safeSite ? `${safeSite}/auth/callback` : '/auth/callback';
+  const base = sanitizeRedirect(data.redirect_to, fallback);
+  const url = buildActionUrl(base, data.token_hash, data.email_action_type);
 
   // Invitations Supabase sends itself (e.g. "Invite user" in its dashboard) get
   // the same role-specific email as ours; everything else is a sign-in email.
@@ -142,6 +144,88 @@ async function invitedRole(user: { id?: string; email: string }): Promise<Role> 
   }
 }
 
+const APPROVED_REDIRECT_HOSTS = [
+  '901safety.com',
+  'www.901safety.com',
+  'memphisdowntown.com',
+  'www.memphisdowntown.com',
+];
+
+function parseConfiguredSiteUrl(): URL | null {
+  const raw = process.env.SITE_URL?.trim();
+  if (!raw) return null;
+  try {
+    return new URL(raw);
+  } catch {
+    return null;
+  }
+}
+
+function allowedRedirectHosts(siteUrl: URL | null): Set<string> {
+  const hosts = new Set<string>(APPROVED_REDIRECT_HOSTS);
+  if (siteUrl) {
+    hosts.add(siteUrl.hostname.toLowerCase());
+  } else {
+    hosts.add('localhost');
+    hosts.add('127.0.0.1');
+  }
+  return hosts;
+}
+
+function isAllowedRedirectUrl(parsed: URL, siteUrl: URL | null, allowedHosts: Set<string>): boolean {
+  if (parsed.username || parsed.password) return false;
+  const host = parsed.hostname.toLowerCase();
+  if (!allowedHosts.has(host)) return false;
+
+  if (parsed.protocol === 'https:') return true;
+  if (parsed.protocol === 'http:') {
+    if (!siteUrl) return host === 'localhost' || host === '127.0.0.1';
+    return siteUrl.protocol === 'http:' && host === siteUrl.hostname.toLowerCase();
+  }
+  return false;
+}
+
+function sanitizeOrigin(candidate: string | undefined, siteUrl: URL | null): string {
+  if (!candidate) return '';
+  try {
+    const parsed = new URL(candidate);
+    if (isAllowedRedirectUrl(parsed, siteUrl, allowedRedirectHosts(siteUrl))) {
+      return parsed.origin;
+    }
+  } catch {
+    /* invalid URL */
+  }
+  return '';
+}
+
+function sanitizeRedirect(redirectTo?: string, fallbackUrl?: string): string {
+  const fallback = fallbackUrl || '';
+  if (!redirectTo) return fallback;
+  try {
+    const parsed = new URL(redirectTo);
+    const siteUrl = parseConfiguredSiteUrl();
+    if (isAllowedRedirectUrl(parsed, siteUrl, allowedRedirectHosts(siteUrl))) {
+      return parsed.toString();
+    }
+  } catch {
+    /* invalid URL */
+  }
+  return fallback;
+}
+
+function buildActionUrl(base: string, tokenHash: string, actionType: string): string {
+  try {
+    const u = new URL(base);
+    u.searchParams.set('token_hash', tokenHash);
+    u.searchParams.set('type', actionType);
+    return u.toString();
+  } catch {
+    return `${base}${base.includes('?') ? '&' : '?'}token_hash=${encodeURIComponent(
+      tokenHash,
+    )}&type=${encodeURIComponent(actionType)}`;
+  }
+}
+
 async function readRawBody(req: VercelRequest): Promise<string> {
   // Prefer the raw stream (correct for signature verification).
   try {
@@ -185,6 +269,7 @@ function verifyStandardWebhook(
   } catch {
     return false;
   }
+  if (!key.length) return false;
 
   const signedContent = `${id}.${timestamp}.${raw}`;
   const expected = crypto.createHmac('sha256', key).update(signedContent).digest('base64');
