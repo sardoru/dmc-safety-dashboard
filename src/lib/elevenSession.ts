@@ -43,12 +43,18 @@ export class ElevenSession {
   private assistantLevel = 0;
   private readonly cb: LiveCallbacks;
   private readonly voiceId?: string;
+  private handsFree = false;
   private readonly debug = debugOn();
   private readonly t0 = performance.now();
 
-  constructor(cb: LiveCallbacks, opts: { voiceId?: string } = {}) {
+  constructor(cb: LiveCallbacks, opts: { voiceId?: string; handsFree?: boolean } = {}) {
     this.cb = cb;
     this.voiceId = opts.voiceId;
+    this.handsFree = Boolean(opts.handsFree);
+  }
+
+  setHandsFree(enabled: boolean): void {
+    this.handsFree = enabled;
   }
 
   private log(event: string, detail?: unknown): void {
@@ -185,9 +191,15 @@ export class ElevenSession {
 
   /** The agent's report tool: fill the draft, answer with what to read back. */
   private fileReport(params: unknown): string {
-    const { report, result } = captureReport(params);
+    const { report, result } = captureReport(params, { handsFree: this.handsFree });
     this.log('report', result);
-    if (report) this.cb.onReport?.(report);
+    if (report) {
+      try {
+        this.cb.onReport?.(report);
+      } catch (err) {
+        console.error('[voice] onReport callback failed:', err);
+      }
+    }
     return JSON.stringify(result);
   }
 

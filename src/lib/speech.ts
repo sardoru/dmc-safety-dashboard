@@ -131,16 +131,27 @@ class SpeechChannel {
     }
   }
 
-  /** Short alert tone; louder/two-tone for urgent incidents. */
-  chime(level: 'critical' | 'high' | 'normal' = 'normal'): void {
+  /** Short alert or confirmation tone; distinct ascending chime for success. */
+  chime(level: 'critical' | 'high' | 'normal' | 'success' = 'normal'): void {
     try {
       if (!this.ctx) {
-        const Ctx = window.AudioContext;
+        const Ctx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
         if (!Ctx) return;
         this.ctx = new Ctx();
       }
       const ctx = this.ctx;
-      const tones = level === 'critical' ? [988, 740, 988] : level === 'high' ? [880, 660] : [784];
+      if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+      const tones =
+        level === 'critical'
+          ? [988, 740, 988]
+          : level === 'high'
+            ? [880, 660]
+            : level === 'success'
+              ? [587.33, 880]
+              : [784];
+      const peak = level === 'normal' || level === 'success' ? 0.18 : 0.28;
       tones.forEach((freq, i) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
@@ -148,7 +159,7 @@ class SpeechChannel {
         osc.type = 'sine';
         osc.frequency.value = freq;
         gain.gain.setValueAtTime(0.0001, t);
-        gain.gain.exponentialRampToValueAtTime(level === 'normal' ? 0.18 : 0.28, t + 0.02);
+        gain.gain.exponentialRampToValueAtTime(peak, t + 0.02);
         gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
         osc.connect(gain).connect(ctx.destination);
         osc.start(t);

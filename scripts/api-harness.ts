@@ -33,7 +33,21 @@ import {
   isWithinDmcBounds,
 } from '../src/lib/geo.ts';
 import { DEMO_BUSINESSES } from '../src/data/demo.ts';
-import { emptyDraft, validateDraft } from '../src/components/report/draft.ts';
+import {
+  canAutoIngestDraft,
+  emptyDraft,
+  mergeCapture,
+  resolveCapturePlace,
+  validateDraft,
+} from '../src/components/report/draft.ts';
+import {
+  DEFAULT_REPORT_TOOL,
+  dispatchLiveToolCall,
+  extractToolCall,
+  type LiveEvent,
+} from '../src/lib/reportTool.ts';
+import type { CapturedReport } from '../src/lib/live.ts';
+import { autoIngestReadback } from '../src/lib/announce.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
@@ -1310,6 +1324,7 @@ async function main() {
 
   await mpdChecks();
   await dmcBoundsChecks();
+  await voiceToolAndAutoIngestChecks();
 
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
@@ -2060,6 +2075,242 @@ async function dmcBoundsChecks() {
   const checkRe = /constraint\s+check_dmc_lat_lng\s+check\s*\(\s*lat\s+between\s+35\.125\s+and\s+35\.165\s+and\s+lng\s+between\s+-90\.070\s+and\s+-90\.035\s*\)/i;
   check('0001_init.sql defines check_dmc_lat_lng on reports', checkRe.test(sqlInit));
   check('0009_dmc_bounds_check.sql idempotently adds check_dmc_lat_lng for existing DBs', checkRe.test(sql0009));
+}
+
+// ---------------------------------------------------------------- Voice tool-call resolution & hands-free auto-ingest
+async function voiceToolAndAutoIngestChecks() {
+  console.log('voice tool-call & hands-free patrol auto-ingest');
+
+  // Helper to drive LiveSession's tool-call extraction & dispatch against a mock data channel
+  const makeSession = (opts: { onReport?: (r: CapturedReport) => void; handsFree?: boolean } = {}) => {
+    const sent: Record<string, unknown>[] = [];
+    const handledCalls = new Set<string>();
+    return {
+      sent,
+      receive: (evt: LiveEvent) => {
+        const call = extractToolCall(evt, DEFAULT_REPORT_TOOL);
+        if (!call) return;
+        dispatchLiveToolCall({
+          item: call,
+          toolName: DEFAULT_REPORT_TOOL,
+          handsFree: Boolean(opts.handsFree),
+          handledCalls,
+          send: (payload) => {
+            sent.push(payload);
+            return true;
+          },
+          onReport: opts.onReport,
+        });
+      },
+    };
+  };
+
+  // 1. GPT-Live wrapped response.output_item.done emits function_call_output + response.create
+  const captured1: CapturedReport[] = [];
+  const s1 = makeSession({ onReport: (r) => captured1.push(r), handsFree: true });
+  s1.receive({
+    type: 'response.event',
+    event: {
+      type: 'response.output_item.done',
+      item: {
+        type: 'function_call',
+        call_id: 'call_wrap_1',
+        name: 'file_incident_report',
+        arguments: JSON.stringify({
+          category: 'Suspicious Person',
+          description: 'Man trying car doors on Main St',
+          location_hint: 'Main St and Gayoso Ave',
+        }),
+      },
+    },
+  });
+  const out1 = s1.sent[0] as { type?: string; item?: { type?: string; call_id?: string; output?: string } };
+  const parsedOut1 = JSON.parse(out1?.item?.output ?? '{}') as { filed?: boolean; note?: string };
+  check(
+    'response.event output_item.done emits response.item.create (function_call_output) then response.create',
+    s1.sent.length === 2 &&
+      out1?.type === 'response.item.create' &&
+      out1?.item?.type === 'function_call_output' &&
+      out1?.item?.call_id === 'call_wrap_1' &&
+      parsedOut1.filed === true &&
+      /hands-free/i.test(parsedOut1.note ?? '') &&
+      s1.sent[1]?.type === 'response.create' &&
+      captured1.length === 1,
+    { sent: s1.sent, captured1 },
+  );
+
+  // 2. Top-level response.function_call_arguments.done emits output + response.create and deduplicates repeat call_id
+  const captured2: CapturedReport[] = [];
+  const s2 = makeSession({ onReport: (r) => captured2.push(r) });
+  s2.receive({
+    type: 'response.function_call_arguments.done',
+    call_id: 'call_rt_2',
+    name: 'file_incident_report',
+    arguments: JSON.stringify({ category: 'Theft / Shoplifting', description: 'Grabbed items and ran south' }),
+  });
+  // Duplicate delivery as response.output_item.done with the same call_id must be ignored
+  s2.receive({
+    type: 'response.output_item.done',
+    item: {
+      type: 'function_call',
+      call_id: 'call_rt_2',
+      name: 'file_incident_report',
+      arguments: JSON.stringify({ category: 'Theft / Shoplifting', description: 'Grabbed items and ran south' }),
+    },
+  });
+  check(
+    'top-level response.function_call_arguments.done resolves call_id once and deduplicates repeat events',
+    s2.sent.length === 2 &&
+      s2.sent[0]?.type === 'response.item.create' &&
+      (s2.sent[0]?.item as { call_id?: string })?.call_id === 'call_rt_2' &&
+      s2.sent[1]?.type === 'response.create' &&
+      captured2.length === 1,
+    { sent: s2.sent, captured2 },
+  );
+
+  // 3. Throwing onReport callback never deadlocks tool output / response.create
+  const origErrTool = console.error;
+  console.error = () => {};
+  const s3 = makeSession({
+    onReport: () => {
+      throw new Error('simulated UI crash');
+    },
+  });
+  s3.receive({
+    type: 'response.function_call_arguments.done',
+    call_id: 'call_err_3',
+    arguments: JSON.stringify({ category: 'Vandalism', description: 'Broken storefront glass' }),
+  });
+  console.error = origErrTool;
+  check(
+    'throwing onReport still emits function_call_output and response.create (no deadlock)',
+    s3.sent.length === 2 &&
+      s3.sent[0]?.type === 'response.item.create' &&
+      s3.sent[1]?.type === 'response.create',
+    s3.sent,
+  );
+
+  // 4. Malformed tool JSON still answers call_id so the model can recover without hanging
+  const s4 = makeSession();
+  s4.receive({
+    type: 'response.function_call_arguments.done',
+    call_id: 'call_bad_json',
+    arguments: '{not valid json',
+  });
+  const out4 = JSON.parse(((s4.sent[0]?.item as { output?: string })?.output) ?? '{}') as { filed?: boolean };
+  check(
+    'malformed tool JSON still emits function_call_output (filed:false) + response.create',
+    s4.sent.length === 2 && out4.filed === false && s4.sent[1]?.type === 'response.create',
+    s4.sent,
+  );
+
+  check(
+    'extractToolCall ignores non-tool events',
+    extractToolCall({ type: 'session.started' }) === null &&
+      extractToolCall({ type: 'response.event', event: { type: 'response.output_item.done', item: { type: 'message' } } }) === null,
+  );
+
+  // 5. Location resolution & GPS fallback within DMC bounds
+  const inBoundsGps = { lat: 35.1433, lng: -90.0521, address: '115 S Main St, Memphis, TN' };
+  const outBoundsGps = { lat: 35.138, lng: -89.99, address: 'Midtown, Memphis, TN' };
+  const geocodeHit = async () => ({ lat: 35.1391, lng: -90.0524, address: 'Beale St, Memphis, TN' });
+  const geocodeMiss = async () => null;
+
+  const rGeocoded = await resolveCapturePlace({ place: null, locationHint: 'Beale St' }, inBoundsGps, geocodeHit);
+  check(
+    'resolveCapturePlace prefers geocoded in-bounds locationHint over GPS fallback',
+    rGeocoded.source === 'geocoded' && rGeocoded.place?.lat === 35.1391,
+    rGeocoded,
+  );
+
+  const rFallbackNoHint = await resolveCapturePlace({ place: null, locationHint: '' }, inBoundsGps, geocodeMiss);
+  check(
+    'resolveCapturePlace uses in-bounds officer GPS pin when no locationHint was spoken',
+    rFallbackNoHint.source === 'gps-fallback' && rFallbackNoHint.place?.lat === inBoundsGps.lat,
+    rFallbackNoHint,
+  );
+
+  const rFallbackMiss = await resolveCapturePlace({ place: null, locationHint: 'Near the trolley stop' }, inBoundsGps, geocodeMiss);
+  check(
+    'resolveCapturePlace falls back to in-bounds GPS pin when geocoding misses',
+    rFallbackMiss.source === 'gps-fallback' && rFallbackMiss.place?.lng === inBoundsGps.lng,
+    rFallbackMiss,
+  );
+
+  const rRejectOutGps = await resolveCapturePlace({ place: null, locationHint: '' }, outBoundsGps, geocodeMiss);
+  check(
+    'resolveCapturePlace rejects out-of-DMC GPS fallback coordinates',
+    rRejectOutGps.source === 'none' && rRejectOutGps.place === null,
+    rRejectOutGps,
+  );
+
+  // 6. mergeCapture clears stale pin when location_hint changes
+  const firstDraft = {
+    ...mergeCapture(
+      emptyDraft('voice'),
+      { category: 'Suspicious Person', description: 'Casing parked cars', location_hint: 'Beale St' },
+      null,
+    ),
+    place: { lat: 35.1391, lng: -90.0524, address: 'Beale St, Memphis, TN' },
+  };
+  const updatedDraft = mergeCapture(
+    firstDraft,
+    { category: 'Suspicious Person', description: 'Casing parked cars', location_hint: 'Court Square' },
+    null,
+  );
+  check(
+    'mergeCapture clears stale place when location_hint changes on a follow-up capture',
+    updatedDraft.locationHint === 'Court Square' && updatedDraft.place === null,
+    { hint: updatedDraft.locationHint, place: updatedDraft.place },
+  );
+
+  // 7. canAutoIngestDraft guards
+  const readyDraft = {
+    ...emptyDraft('voice'),
+    category: 'suspicious_person' as const,
+    description: 'Man in red hoodie checking door handles',
+    place: inBoundsGps,
+  };
+  check('canAutoIngestDraft accepts complete in-bounds draft', canAutoIngestDraft(readyDraft) === true);
+  check('canAutoIngestDraft rejects missing category', canAutoIngestDraft({ ...readyDraft, category: null }) === false);
+  check('canAutoIngestDraft rejects blank description', canAutoIngestDraft({ ...readyDraft, description: '   ' }) === false);
+  check('canAutoIngestDraft rejects missing pin', canAutoIngestDraft({ ...readyDraft, place: null }) === false);
+  check('canAutoIngestDraft rejects out-of-bounds pin', canAutoIngestDraft({ ...readyDraft, place: outBoundsGps }) === false);
+
+  // 8. Spoken read-back for hands-free auto-ingest
+  const readback = autoIngestReadback({
+    id: 'inc-1',
+    ref: 'DT-4821',
+    source: 'officer',
+    kind: 'voice',
+    category: 'suspicious_person',
+    categoryLabel: 'Suspicious Person',
+    priority: 2,
+    status: 'active',
+    title: 'Suspicious person on Main St',
+    description: 'Checking door handles',
+    reporterName: 'Officer Hayes',
+    address: '115 S Main St, Memphis, TN',
+    lat: 35.1433,
+    lng: -90.0521,
+    createdAt: Date.now(),
+    occurredAt: Date.now(),
+    updatedAt: Date.now(),
+    happeningNow: true,
+    weaponsSeen: false,
+    injuries: false,
+    subjects: [],
+    vehicles: [],
+    photos: [],
+    seenBy: [],
+    visibility: 'community',
+    contactOk: true,
+  });
+  check(
+    'autoIngestReadback speaks category, expanded street name, and spelled ref',
+    /Report submitted/i.test(readback) && /Main Street/i.test(readback) && /D T/.test(readback),
+    readback,
+  );
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

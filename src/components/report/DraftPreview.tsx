@@ -24,7 +24,9 @@ function Line({ icon, label, value, placeholder, ai }: { icon: React.ReactNode; 
 export default function DraftPreview({ draft, live }: { draft: ReportDraft; live?: boolean }) {
   const ai = (f: string) => draft.aiFields.includes(f);
   const has = Boolean(draft.category || draft.description);
-  const where = draft.place?.address ? shortAddress(draft.place.address) : draft.locationHint;
+  const where = draft.place?.address
+    ? shortAddress(draft.place.address)
+    : draft.locationHint || (draft.place ? `Patrol GPS (${draft.place.lat.toFixed(4)}, ${draft.place.lng.toFixed(4)})` : '');
   const when = draft.occurredMode === 'earlier' && draft.occurredAt ? new Date(draft.occurredAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : draft.whenHint || (draft.happeningNow ? 'Happening now' : '');
 
   return (

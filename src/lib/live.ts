@@ -1,5 +1,13 @@
 import { apiFetch } from './api';
-import { captureReport } from './reportTool';
+import {
+  DEFAULT_REPORT_TOOL,
+  dispatchLiveToolCall,
+  extractToolCall,
+  type LiveEvent,
+  type ToolCallItem,
+} from './reportTool';
+
+export { extractToolCall, type LiveEvent, type ToolCallItem };
 
 export type LiveStatus = 'idle' | 'connecting' | 'connected' | 'closed' | 'error';
 
@@ -76,24 +84,9 @@ interface LiveSessionResponse {
   tool?: string;
 }
 
-interface ToolCallItem {
-  type?: string;
-  call_id?: string;
-  name?: string;
-  arguments?: string;
-}
-
-interface LiveEvent {
-  type?: string;
-  event_id?: string;
-  client_event_id?: string;
-  delta?: string;
-  start_ms?: number;
-  end_ms?: number;
-  reason?: string;
-  error?: { code?: string; message?: string; type?: string; param?: string };
-  event?: { type?: string; item?: ToolCallItem };
-  delegation?: { id?: string; target?: string };
+export interface LiveSessionOptions {
+  /** Hands-free auto-submit mode: informs the interviewer's tool response note. */
+  handsFree?: boolean;
 }
 
 type Speaker = 'user' | 'assistant';
@@ -118,7 +111,6 @@ const METER_THRESHOLD = 0.01;
 /** Level-meter hangover: pauses between words shorter than this are not silence. */
 const METER_HANGOVER_MS = 350;
 const TICK_MS = 50;
-const DEFAULT_REPORT_TOOL = 'file_incident_report';
 /** Hard stop so a forgotten call doesn't run up minutes. */
 const MAX_CALL_MS = 10 * 60_000;
 
@@ -198,10 +190,16 @@ export class LiveSession {
   private heardVoiceAt = Number.NEGATIVE_INFINITY;
   private transcriptSpeakUntil = 0;
   private speaking = false;
+  private handsFree = false;
   private cb: LiveCallbacks;
 
-  constructor(cb: LiveCallbacks) {
+  constructor(cb: LiveCallbacks, opts: LiveSessionOptions = {}) {
     this.cb = cb;
+    this.handsFree = Boolean(opts.handsFree);
+  }
+
+  setHandsFree(enabled: boolean): void {
+    this.handsFree = enabled;
   }
 
   async start(): Promise<void> {
@@ -476,35 +474,21 @@ export class LiveSession {
 
   /* ── The report tool ────────────────────────────────────────────────────
      The Responses backend holds `file_incident_report`. Its completed call
-     arrives wrapped in `response.event` as `response.output_item.done`; the
-     browser fills the draft and returns the result. Every call must get
-     exactly one `response.item.create` (function_call_output) FOLLOWED BY
-     `response.create` — the result alone does not resume the backend, and a
-     call left unanswered blocks every later delegation. */
+     arrives wrapped in `response.event` (or as a top-level
+     `response.function_call_arguments.done` / `response.output_item.done`).
+     Every call must get exactly one `response.item.create` (function_call_output)
+     FOLLOWED BY `response.create` — the result alone does not resume the backend,
+     and a call left unanswered blocks every later delegation. Tool output is sent
+     before notifying UI callbacks so a UI error can never deadlock the call. */
   private handleToolCall(item: ToolCallItem): void {
-    const callId = typeof item.call_id === 'string' ? item.call_id : '';
-    if (!callId || this.handledCalls.has(callId)) return;
-    this.handledCalls.add(callId);
-    const result = this.runTool(item.name ?? '', item.arguments ?? '');
-    this.send({
-      type: 'response.item.create',
-      event_id: `tool-${callId}`,
-      item: { type: 'function_call_output', call_id: callId, output: JSON.stringify(result) },
+    dispatchLiveToolCall({
+      item,
+      toolName: this.toolName,
+      handsFree: this.handsFree,
+      handledCalls: this.handledCalls,
+      send: (payload) => this.send(payload),
+      onReport: this.cb.onReport,
     });
-    this.send({ type: 'response.create', event_id: `continue-${callId}` });
-  }
-
-  private runTool(name: string, rawArgs: string): Record<string, unknown> {
-    if (name !== this.toolName) return { filed: false, error: `Unknown tool: ${name || '(unnamed)'}` };
-    let args: unknown;
-    try {
-      args = JSON.parse(rawArgs || '{}');
-    } catch {
-      return { filed: false, error: 'The arguments were not valid JSON; nothing was filed.' };
-    }
-    const { report, result } = captureReport(args);
-    if (report) this.cb.onReport?.(report);
-    return result;
   }
 
   private handleMessage(raw: string): void {
@@ -576,13 +560,20 @@ export class LiveSession {
       }
 
       case 'response.event': {
-        const inner = ev.event;
-        if (inner?.type === 'response.output_item.done' && inner.item?.type === 'function_call') {
-          this.handleToolCall(inner.item);
-        } else if (inner?.type === 'response.incomplete' || inner?.type === 'response.failed') {
+        const call = extractToolCall(ev, this.toolName);
+        if (call) {
+          this.handleToolCall(call);
+        } else if (ev.event?.type === 'response.incomplete' || ev.event?.type === 'response.failed') {
           // e.g. the output cap cut the report call off — say so in the console.
-          console.warn('[live] report backend', inner.type, inner);
+          console.warn('[live] report backend', ev.event.type, ev.event);
         }
+        break;
+      }
+
+      case 'response.function_call_arguments.done':
+      case 'response.output_item.done': {
+        const call = extractToolCall(ev, this.toolName);
+        if (call) this.handleToolCall(call);
         break;
       }
 

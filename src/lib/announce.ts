@@ -79,6 +79,12 @@ export function confirmationReadback(inc: Incident): string {
   );
 }
 
+/** Concise spoken confirmation after a hands-free patrol report auto-submits. */
+export function autoIngestReadback(inc: Incident): string {
+  const cat = categoryMeta(inc.category).short.toLowerCase();
+  return speakable(`Report submitted. ${cat} near ${spokenPlace(inc)}. Reference ${spellRef(inc.ref)}.`);
+}
+
 /** Status change heard by the person who filed the report. */
 export function statusAnnouncement(inc: Incident): string {
   const label = STATUSES[inc.status].reporterLabel.toLowerCase();

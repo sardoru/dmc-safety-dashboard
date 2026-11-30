@@ -1,17 +1,34 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Keyboard, LogIn, Mic, MicOff, PhoneOff, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react';
+import {
+  ArrowRight,
+  Crosshair,
+  Keyboard,
+  LoaderCircle,
+  LogIn,
+  Mic,
+  MicOff,
+  PhoneOff,
+  Radio,
+  RefreshCw,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import { ElevenSession } from '../../lib/elevenSession';
 import { LiveSession, type CapturedReport, type LiveCallbacks, type LiveStatus } from '../../lib/live';
 import { ApiError, apiFetch } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { useVoice } from '../../context/VoiceContext';
-import { cn } from '../../lib/format';
+import type { Place } from '../../lib/geo';
+import { cn, shortAddress } from '../../lib/format';
 import BrandImage from '../brand/BrandImage';
 import { Button, ButtonLink } from '../ui/Button';
 import { Banner } from '../ui/Feedback';
+import { Switch } from '../ui/Form';
 import VoiceOrb, { type OrbMode } from '../voice/VoiceOrb';
 import DraftPreview from './DraftPreview';
-import type { ReportDraft } from './draft';
+import type { AutoIngestState, GpsStatus, ReportDraft } from './draft';
 
 interface Line {
   id: number;
@@ -24,8 +41,17 @@ interface VoiceInterviewProps {
   draft: ReportDraft;
   onCapture: (report: CapturedReport) => void;
   onTranscript: (text: string) => void;
+  onSessionStart?: () => void;
   onReview: () => void;
   onUseForm: () => void;
+  handsFree?: boolean;
+  onHandsFreeChange?: (enabled: boolean) => void;
+  gpsStatus?: GpsStatus;
+  gpsPlace?: Place | null;
+  onRefreshGps?: () => void;
+  autoIngest?: AutoIngestState;
+  onCancelAutoIngest?: () => void;
+  onSendAutoIngestNow?: () => void;
 }
 
 interface VoiceConfig {
@@ -40,6 +66,7 @@ interface VoiceLine {
   start(): Promise<void>;
   stop(): Promise<void>;
   setMuted(muted: boolean): void;
+  setHandsFree(enabled: boolean): void;
 }
 
 interface ConfigProblem {
@@ -59,7 +86,22 @@ function mmss(ms: number): string {
  * first, asks the follow-up questions, and files the structured report —
  * which appears in the draft beside the conversation.
  */
-export default function VoiceInterview({ draft, onCapture, onTranscript, onReview, onUseForm }: VoiceInterviewProps) {
+export default function VoiceInterview({
+  draft,
+  onCapture,
+  onTranscript,
+  onSessionStart,
+  onReview,
+  onUseForm,
+  handsFree = false,
+  onHandsFreeChange,
+  gpsStatus = 'idle',
+  gpsPlace = null,
+  onRefreshGps,
+  autoIngest,
+  onCancelAutoIngest,
+  onSendAutoIngestNow,
+}: VoiceInterviewProps) {
   const { isDemo, role } = useAuth();
   const { unlock, prefs, info } = useVoice();
   const [config, setConfig] = useState<VoiceConfig | null>(null);
@@ -73,6 +115,7 @@ export default function VoiceInterview({ draft, onCapture, onTranscript, onRevie
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [filedCount, setFiledCount] = useState(0);
+  const [countdownNow, setCountdownNow] = useState(() => Date.now());
 
   const session = useRef<VoiceLine | null>(null);
   const levels = useRef({ user: 0, assistant: 0 });
@@ -137,9 +180,20 @@ export default function VoiceInterview({ draft, onCapture, onTranscript, onRevie
     onTranscriptRef.current(text);
   }, [lines]);
 
+  useEffect(() => {
+    session.current?.setHandsFree(handsFree);
+  }, [handsFree]);
+
+  useEffect(() => {
+    if (autoIngest?.status !== 'countdown') return;
+    const t = window.setInterval(() => setCountdownNow(Date.now()), 100);
+    return () => window.clearInterval(t);
+  }, [autoIngest?.status]);
+
   const start = async () => {
     if (!config?.configured) return;
     unlock();
+    onSessionStart?.();
     setError('');
     setLines([]);
     setFiledCount(0);
@@ -168,8 +222,8 @@ export default function VoiceInterview({ draft, onCapture, onTranscript, onRevie
     };
     const s: VoiceLine =
       config.provider === 'elevenlabs'
-        ? new ElevenSession(callbacks, { voiceId: prefs.voiceId ?? undefined })
-        : new LiveSession(callbacks);
+        ? new ElevenSession(callbacks, { voiceId: prefs.voiceId ?? undefined, handsFree })
+        : new LiveSession(callbacks, { handsFree });
     session.current = s;
     await s.start();
   };
@@ -352,13 +406,156 @@ export default function VoiceInterview({ draft, onCapture, onTranscript, onRevie
 
       {/* Draft */}
       <div className="space-y-4">
+        {onHandsFreeChange && (
+          <div className="card space-y-3 p-4">
+            <Switch
+              checked={handsFree}
+              onChange={onHandsFreeChange}
+              label={
+                <span className="inline-flex items-center gap-1.5">
+                  <Radio className="h-4 w-4 text-accent-strong" /> Hands-free patrol auto-send
+                </span>
+              }
+              description="Auto-submits 5 seconds after capture with an audible chime so you don’t need to touch the screen."
+            />
+            <div className="flex items-center justify-between gap-2 border-t border-line pt-2.5 text-[12px]">
+              <span className="flex min-w-0 items-center gap-1.5 text-muted">
+                <Crosshair
+                  className={cn(
+                    'h-3.5 w-3.5 flex-shrink-0',
+                    gpsStatus === 'ready'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : gpsStatus === 'outside'
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-subtle',
+                  )}
+                />
+                <span className="truncate">
+                  {gpsStatus === 'ready'
+                    ? `Patrol GPS pin: ${gpsPlace?.address ? shortAddress(gpsPlace.address) : 'Ready inside DMC'}`
+                    : gpsStatus === 'locating'
+                      ? 'Getting patrol GPS pin…'
+                      : gpsStatus === 'outside'
+                        ? 'GPS outside DMC district — name a downtown street'
+                        : gpsStatus === 'denied'
+                          ? 'GPS permission denied — name a downtown street'
+                          : 'Patrol GPS unavailable — name a downtown street'}
+                </span>
+              </span>
+              {onRefreshGps && gpsStatus !== 'locating' && (
+                <button
+                  type="button"
+                  onClick={onRefreshGps}
+                  className="inline-flex flex-shrink-0 items-center gap-1 font-semibold text-accent-strong hover:underline"
+                >
+                  <RefreshCw className="h-3 w-3" /> {gpsStatus === 'ready' ? 'Update' : 'Retry'}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {autoIngest?.status === 'countdown' && (() => {
+          const remainingMs = Math.max(0, Math.min(autoIngest.totalMs, autoIngest.deadline - countdownNow));
+          const secondsLeft = Math.max(1, Math.ceil(remainingMs / 1000));
+          const pct = Math.max(0, Math.min(100, (remainingMs / autoIngest.totalMs) * 100));
+          return (
+            <div
+              role="status"
+              aria-live="polite"
+              className="card overflow-hidden border-emerald-500/40 bg-emerald-50/70 p-4 dark:bg-emerald-950/30"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-[14px] font-bold text-ink">
+                    Auto-sending report in {secondsLeft}s…
+                  </p>
+                  <p className="mt-0.5 text-[12px] text-muted">
+                    {autoIngest.placeSource === 'gps-fallback'
+                      ? 'Using patrol GPS pin inside DMC bounds.'
+                      : 'Location pinned inside DMC bounds.'}{' '}
+                    Tap Cancel to edit or add photos first.
+                  </p>
+                </div>
+                <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-emerald-600 font-mono text-sm font-bold text-white tabular">
+                  {secondsLeft}
+                </span>
+              </div>
+              <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-emerald-950/15 dark:bg-white/10">
+                <div
+                  className="h-full rounded-full bg-emerald-600 transition-[width] duration-100 ease-linear dark:bg-emerald-400"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <Button size="lg" variant="secondary" icon={<X className="h-4 w-4" />} onClick={onCancelAutoIngest}>
+                  Cancel
+                </Button>
+                <Button size="lg" variant="primary" icon={<Send className="h-4 w-4" />} onClick={onSendAutoIngestNow}>
+                  Send now
+                </Button>
+              </div>
+            </div>
+          );
+        })()}
+
+        {autoIngest?.status === 'resolving' && (
+          <p className="flex items-center gap-2 text-[13px] text-muted" role="status">
+            <LoaderCircle className="h-4 w-4 animate-spin text-accent-strong" /> Pinning location inside DMC district…
+          </p>
+        )}
+
+        {autoIngest?.status === 'submitting' && (
+          <Banner tone="info" title="Submitting patrol report…" icon={<LoaderCircle className="h-4 w-4 animate-spin" />}>
+            Saving your voice report to the Operations Center.
+          </Banner>
+        )}
+
+        {autoIngest?.status === 'needs-location' && (
+          <Banner tone="warning" title="Auto-send paused — location needed">
+            {autoIngest.hint
+              ? `Couldn’t match “${autoIngest.hint}” inside the DMC district and no in-bounds patrol GPS pin is available.`
+              : 'A location pin inside the DMC district is required before sending.'}{' '}
+            Tap Review &amp; submit to drop a pin.
+          </Banner>
+        )}
+
+        {autoIngest?.status === 'cancelled' && (
+          <p className="text-[13px] text-muted">Auto-send cancelled — review the draft below and submit when ready.</p>
+        )}
+
+        {autoIngest?.status === 'error' && (
+          <Banner
+            tone="danger"
+            title="Auto-submit failed"
+            action={
+              onSendAutoIngestNow ? (
+                <Button size="sm" variant="secondary" onClick={onSendAutoIngestNow}>
+                  Retry
+                </Button>
+              ) : undefined
+            }
+          >
+            {autoIngest.message}
+          </Banner>
+        )}
+
         <DraftPreview draft={draft} live={connected} />
-        {filedCount > 0 && (
+        {filedCount > 0 && autoIngest?.status !== 'countdown' && autoIngest?.status !== 'submitting' && (
           <p className="flex items-center gap-1.5 text-[13px] text-accent-strong">
             <Sparkles className="h-4 w-4" /> The interviewer filed your report{filedCount > 1 ? ` (${filedCount} updates)` : ''} — review it, add photos and send.
           </p>
         )}
-        <Button block size="lg" iconRight={<ArrowRight className="h-4 w-4" />} disabled={!hasDraft} onClick={() => void end().then(onReview)}>
+        <Button
+          block
+          size="lg"
+          iconRight={<ArrowRight className="h-4 w-4" />}
+          disabled={!hasDraft || autoIngest?.status === 'submitting'}
+          onClick={() => {
+            onCancelAutoIngest?.();
+            void end().then(onReview);
+          }}
+        >
           Review &amp; submit
         </Button>
         <button type="button" onClick={onUseForm} className="w-full text-center text-[13px] font-medium text-muted hover:text-ink">
