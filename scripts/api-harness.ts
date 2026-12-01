@@ -2406,6 +2406,10 @@ async function voiceToolAndAutoIngestChecks() {
                               status: r.status ?? 'active',
                               title: r.title,
                               description: r.description,
+                              transcript: r.transcript ?? null,
+                              ai_summary: r.ai_summary ?? null,
+                              subjects: r.subjects ?? [],
+                              vehicles: r.vehicles ?? [],
                               address: r.address,
                               lat: r.lat,
                               lng: r.lng,
@@ -2443,6 +2447,8 @@ async function voiceToolAndAutoIngestChecks() {
             return {
               eq: async (_col: string, id: string) => {
                 updatedReports.push({ id, patch });
+                const idx = insertedReports.findIndex((x) => x.id === id);
+                if (idx >= 0) insertedReports[idx] = { ...insertedReports[idx], ...patch };
                 return { error: null };
               },
             };
@@ -2624,7 +2630,82 @@ async function voiceToolAndAutoIngestChecks() {
   r = await run('api/scanner/audio.ts', 'GET', 'tok-off', undefined, { reportId: 'not-a-uuid' });
   check('GET /api/scanner/audio invalid reportId → 400', r.statusCode === 400, r.data);
 
-  // 7. Migration 0010 checks
+  // 7. Chronological follow-up suspect merging & unit-matched scanner updates
+  const followupsLib = await import('../api/_lib/followups.js');
+  const mergedSub = followupsLib.mergeSubjectsChronologically(
+    [{ id: 's1', sex: 'male', clothingTop: 'red hoodie' }],
+    [{ id: 's2', sex: 'male', clothingTop: 'black jacket', hair: 'low haircut', direction: 'south on Main' }],
+  );
+  check(
+    'mergeSubjectsChronologically preserves initial details and appends subsequent appearance chronologically',
+    mergedSub.length === 1 &&
+      mergedSub[0].clothingTop === 'red hoodie; black jacket' &&
+      mergedSub[0].hair === 'low haircut' &&
+      mergedSub[0].direction === 'south on Main',
+    mergedSub,
+  );
+
+  // Locationless radio follow-up with matching unit callsign ("Crump 214") merges onto sc-rep-1
+  const unitFollowRes = await scannerLib.ingestScannerTransmission(
+    {
+      transcript: 'Crump 214, caller says suspect has a low haircut, wearing black jeans and white sneakers, heading south on Main',
+      channel: 'Crump Station',
+    },
+    {
+      supabase: mockScannerDb,
+      parse: async () => ({
+        is_incident: true,
+        is_followup: true,
+        downtown_likely: true,
+        confidence: 0.9,
+        category: 'Assault / Fight',
+        priority: 2,
+        title: 'Suspect description update for Crump 214',
+        description: 'Suspect described as having a low haircut, black jeans, white sneakers, heading south on Main.',
+        location_hint: '',
+        happening_now: true,
+        weapons_seen: false,
+        injuries: false,
+        subjects: [
+          {
+            sex: 'male',
+            hair: 'low haircut',
+            clothing_bottom: 'black jeans',
+            footwear: 'white sneakers',
+            direction_of_travel: 'south on Main',
+          },
+        ],
+        vehicles: [],
+        unit: 'Crump 214',
+        call_code: '',
+      }),
+    },
+  );
+  const enrichedRow = insertedReports[0];
+  const enrichedSubjects = (enrichedRow.subjects ?? []) as Record<string, string>[];
+  const latestUpdate = insertedUpdates[insertedUpdates.length - 1];
+  check(
+    'locationless unit-matched scanner follow-up merges new suspect details & logs chronological sighting update',
+    unitFollowRes.action === 'updated' &&
+      unitFollowRes.reportId === 'scn-rep-1' &&
+      enrichedSubjects.length === 1 &&
+      enrichedSubjects[0].clothingTop === 'red hoodie' &&
+      enrichedSubjects[0].hair === 'low haircut' &&
+      enrichedSubjects[0].clothingBottom === 'black jeans' &&
+      enrichedSubjects[0].footwear === 'white sneakers' &&
+      latestUpdate?.kind === 'sighting',
+    { unitFollowRes, enrichedSubjects, latestUpdate },
+  );
+
+  // /api/reports/followup auth & validation guards
+  r = await run('api/reports/followup.ts', 'POST', null, { reportId: '11111111-1111-1111-1111-111111111111', note: 'test' });
+  check('POST /api/reports/followup unauthenticated → 401', r.statusCode === 401, r.data);
+  r = await run('api/reports/followup.ts', 'POST', 'tok-biz', { reportId: 'bad-id', note: 'test' });
+  check('POST /api/reports/followup invalid reportId → 400', r.statusCode === 400, r.data);
+  r = await run('api/reports/followup.ts', 'POST', 'tok-biz', { reportId: '11111111-1111-1111-1111-111111111111' });
+  check('POST /api/reports/followup empty payload → 400', r.statusCode === 400, r.data);
+
+  // 8. Migration 0010 checks
   const mig0010 = readFileSync(new URL('../supabase/migrations/0010_scanner_reports.sql', import.meta.url), 'utf8');
   check(
     '0010_scanner_reports.sql widens reports_source_check & reports_kind_check and adds scanner_worker_status',

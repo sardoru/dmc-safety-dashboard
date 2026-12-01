@@ -9,7 +9,8 @@ import {
   type ReactNode,
 } from 'react';
 import type { RealtimeChannel, RealtimePostgresChangesPayload } from '@supabase/supabase-js';
-import type { Incident, IncidentStatus, IncidentUpdate, NewIncidentInput, Priority, UpdateKind } from '../types';
+import type { FollowUpInput, Incident, IncidentStatus, IncidentUpdate, NewIncidentInput, Priority, SubjectDescription, UpdateKind, VehicleDescription } from '../types';
+import { apiFetch } from '../lib/api';
 import { supabase } from '../lib/supabase';
 import {
   detectSchema,
@@ -56,6 +57,7 @@ interface IncidentContextType {
   setPriority: (id: string, priority: Priority) => Promise<void>;
   assign: (id: string, toMe: boolean) => Promise<void>;
   addNote: (id: string, body: string, internal: boolean) => Promise<void>;
+  addFollowUp: (id: string, input: FollowUpInput) => Promise<void>;
   markSeen: (id: string) => Promise<void>;
   subscribe: (fn: (ev: IncidentEvent) => void) => () => void;
   /** Demo mode: inject a canned incoming report (exercises alerts end to end). */
@@ -416,6 +418,18 @@ export function IncidentProvider({ children }: { children: ReactNode }) {
   const loadUpdates = useCallback(
     async (id: string) => {
       if (demo || !capsRef.current.updates) return;
+      const target = incidentsRef.current.find((x) => x.id === id);
+      if (target?.limited) {
+        try {
+          const res = await apiFetch<{ updates?: UpdateRow[] }>(`/api/reports/followup?reportId=${encodeURIComponent(id)}`);
+          if (res.updates) {
+            setUpdates((prev) => ({ ...prev, [id]: res.updates!.map(rowToUpdate) }));
+          }
+        } catch {
+          /* ignore if unavailable */
+        }
+        return;
+      }
       const { data } = await supabase
         .from('report_updates')
         .select('*')
@@ -632,6 +646,96 @@ export function IncidentProvider({ children }: { children: ReactNode }) {
     [demo, recordUpdate],
   );
 
+  const addFollowUp = useCallback(
+    async (id: string, input: FollowUpInput) => {
+      const me = meRef.current;
+      const subject: SubjectDescription | undefined =
+        input.subject && Object.values(input.subject).some((v) => typeof v === 'string' && v.trim())
+          ? { id: generateId(), ...input.subject }
+          : undefined;
+      const vehicle: VehicleDescription | undefined =
+        input.vehicle && Object.values(input.vehicle).some((v) => typeof v === 'string' && v.trim())
+          ? { id: generateId(), ...input.vehicle }
+          : undefined;
+
+      if (demo) {
+        const current = incidentsRef.current.find((i) => i.id === id);
+        if (!current) return;
+        const patch: Partial<Incident> = {};
+        if (!input.internal) {
+          if (subject) patch.subjects = [...current.subjects, subject];
+          if (vehicle) patch.vehicles = [...current.vehicles, vehicle];
+          if (input.weaponsSeen) patch.weaponsSeen = true;
+          if (input.injuries) patch.injuries = true;
+          if ((input.weaponsSeen || input.injuries) && current.priority > 1) patch.priority = 1;
+        }
+        if (Object.keys(patch).length) {
+          const { next, previous } = patchLocal(id, patch);
+          if (next) emit({ type: 'updated', incident: next, previous });
+        }
+        const parts = [
+          input.note?.trim(),
+          input.locationNote?.trim() && `Updated location: ${input.locationNote.trim()}`,
+          input.weaponsSeen && 'Weapon reported',
+          input.injuries && 'Injuries reported',
+        ].filter(Boolean) as string[];
+        appendUpdate({
+          id: generateId(),
+          incidentId: id,
+          authorId: me.userId ?? undefined,
+          authorName: me.displayName,
+          authorRole: me.role ?? undefined,
+          kind: subject || vehicle || input.locationNote || input.weaponsSeen || input.injuries ? 'sighting' : 'note',
+          body: parts.join(' · ') || 'Follow-up suspect details added.',
+          internal: Boolean(input.internal),
+          createdAt: Date.now(),
+          meta: {
+            ...(subject ? { subject } : {}),
+            ...(vehicle ? { vehicle } : {}),
+            ...(input.locationNote?.trim() ? { location_note: input.locationNote.trim() } : {}),
+            ...(input.weaponsSeen ? { weapons_seen: true } : {}),
+            ...(input.injuries ? { injuries: true } : {}),
+          },
+        });
+        return;
+      }
+
+      const res = await apiFetch<{
+        update: UpdateRow;
+        subjects?: SubjectDescription[];
+        vehicles?: VehicleDescription[];
+        weaponsSeen?: boolean;
+        injuries?: boolean;
+        priority?: Priority;
+      }>('/api/reports/followup', {
+        method: 'POST',
+        body: JSON.stringify({
+          reportId: id,
+          note: input.note,
+          subject,
+          vehicle,
+          locationNote: input.locationNote,
+          weaponsSeen: input.weaponsSeen,
+          injuries: input.injuries,
+          internal: input.internal,
+        }),
+      });
+
+      if (res.update) appendUpdate(rowToUpdate(res.update));
+      const patch: Partial<Incident> = {};
+      if (Array.isArray(res.subjects)) patch.subjects = res.subjects;
+      if (Array.isArray(res.vehicles)) patch.vehicles = res.vehicles;
+      if (typeof res.weaponsSeen === 'boolean') patch.weaponsSeen = res.weaponsSeen;
+      if (typeof res.injuries === 'boolean') patch.injuries = res.injuries;
+      if (res.priority === 1 || res.priority === 2 || res.priority === 3 || res.priority === 4) patch.priority = res.priority;
+      if (Object.keys(patch).length) {
+        const { next, previous } = patchLocal(id, patch);
+        if (next) emit({ type: 'updated', incident: next, previous });
+      }
+    },
+    [demo, patchLocal, emit, appendUpdate],
+  );
+
   const markSeen = useCallback(
     async (id: string) => {
       const me = meRef.current;
@@ -698,6 +802,7 @@ export function IncidentProvider({ children }: { children: ReactNode }) {
       setPriority,
       assign,
       addNote,
+      addFollowUp,
       markSeen,
       subscribe,
       simulateIncoming: demo ? simulateIncoming : undefined,
@@ -715,6 +820,7 @@ export function IncidentProvider({ children }: { children: ReactNode }) {
       setPriority,
       assign,
       addNote,
+      addFollowUp,
       markSeen,
       subscribe,
       demo,

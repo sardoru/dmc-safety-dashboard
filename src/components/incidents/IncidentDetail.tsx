@@ -18,7 +18,7 @@ import {
   UserMinus,
   X,
 } from 'lucide-react';
-import type { Incident, Priority } from '../../types';
+import type { FollowUpInput, Incident, Priority } from '../../types';
 import { useIncidents } from '../../context/IncidentContext';
 import { useBolos } from '../../context/BoloContext';
 import { useAuth } from '../../context/AuthContext';
@@ -35,6 +35,7 @@ import ListenButton from '../voice/ListenButton';
 import { CategoryIcon, FlagTags, KindTag, PriorityBadge, StatusPill } from './Badges';
 import { SubjectDetails, VehicleDetails } from './Descriptions';
 import PhotoGallery from './PhotoGallery';
+import FollowUpForm from './FollowUpForm';
 import ScannerAudioClips from './ScannerAudioClips';
 import Timeline from './Timeline';
 
@@ -60,7 +61,7 @@ function Section({ title, children, action }: { title: string; children: React.R
 }
 
 export default function IncidentDetail({ incident: i, mode, now, onClose }: IncidentDetailProps) {
-  const { updates, loadUpdates, setStatus, setPriority, assign, addNote, markSeen, caps } = useIncidents();
+  const { updates, loadUpdates, setStatus, setPriority, assign, addNote, addFollowUp, markSeen, caps } = useIncidents();
   const { userId, isDemo } = useAuth();
   const { push } = useToast();
   const officer = mode === 'officer';
@@ -100,6 +101,20 @@ export default function IncidentDetail({ incident: i, mode, now, onClose }: Inci
       push({ title: 'Note not saved', body: err instanceof Error ? err.message : undefined, tone: 'danger' });
     } finally {
       setSending(false);
+    }
+  };
+
+  const submitFollowUp = async (input: FollowUpInput) => {
+    try {
+      await addFollowUp(i.id, input);
+      push({ title: 'Follow-up added to timeline', tone: 'success', duration: 3000 });
+    } catch (err) {
+      push({
+        title: 'Follow-up not saved',
+        body: err instanceof Error ? err.message : undefined,
+        tone: 'danger',
+      });
+      throw err;
     }
   };
 
@@ -330,15 +345,24 @@ export default function IncidentDetail({ incident: i, mode, now, onClose }: Inci
           </Section>
         )}
 
-        {(officer || mode === 'reporter') && (
-          <Section title="Timeline">
-            {!caps.updates && !caps.checked ? null : !caps.updates ? (
-              <p className="text-[13px] text-subtle">The incident timeline turns on after database migration 0002.</p>
-            ) : (
-              <Timeline updates={list} now={now} hideInternal={!officer} />
-            )}
-          </Section>
-        )}
+        <Section
+          title="Chronological timeline"
+          action={<span className="text-[11px] text-subtle">Oldest → newest</span>}
+        >
+          {!caps.updates && !caps.checked ? null : !caps.updates ? (
+            <p className="text-[13px] text-subtle">The incident timeline turns on after database migration 0002.</p>
+          ) : (
+            <div className="space-y-4">
+              <Timeline
+                updates={list}
+                now={now}
+                hideInternal={!officer}
+                emptyLabel="No follow-up updates yet. Add new suspect details below as they come in."
+              />
+              <FollowUpForm officer={officer} onSubmit={submitFollowUp} />
+            </div>
+          )}
+        </Section>
       </div>
 
       {/* Note composer */}

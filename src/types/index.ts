@@ -199,6 +199,16 @@ export interface NewIncidentInput {
 
 export type UpdateKind = 'note' | 'status' | 'assignment' | 'priority' | 'system' | 'sighting';
 
+export interface FollowUpInput {
+  note?: string;
+  subject?: Partial<Omit<SubjectDescription, 'id'>>;
+  vehicle?: Partial<Omit<VehicleDescription, 'id'>>;
+  locationNote?: string;
+  weaponsSeen?: boolean;
+  injuries?: boolean;
+  internal?: boolean;
+}
+
 export interface IncidentUpdate {
   id: string;
   incidentId: string;
