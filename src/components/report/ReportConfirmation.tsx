@@ -1,27 +1,37 @@
 import { useEffect, useRef } from 'react';
-import { CircleCheck, Eye, LayoutDashboard, MonitorDot, SquarePen, BellRing } from 'lucide-react';
+import { BellRing, CircleCheck, Eye, LayoutDashboard, MonitorDot, Radio, SquarePen } from 'lucide-react';
 import type { Incident } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { useVoice } from '../../context/VoiceContext';
-import { confirmationReadback } from '../../lib/announce';
+import { autoIngestReadback, confirmationReadback } from '../../lib/announce';
 import { categoryMeta } from '../../lib/taxonomy';
 import { shortAddress } from '../../lib/format';
 import { Button, ButtonLink } from '../ui/Button';
 import ListenButton from '../voice/ListenButton';
 import { PriorityBadge } from '../incidents/Badges';
 
-/** "Sent" — the reference, what happens next, and an ElevenLabs read-back. */
-export default function ReportConfirmation({ incident, onAnother }: { incident: Incident; onAnother: () => void }) {
+/** "Sent" — the reference, what happens next, and a spoken read-back. */
+export default function ReportConfirmation({
+  incident,
+  autoSubmitted = false,
+  onAnother,
+}: {
+  incident: Incident;
+  autoSubmitted?: boolean;
+  onAnother: () => void;
+}) {
   const { role } = useAuth();
   const { prefs, speak } = useVoice();
   const spoken = useRef(false);
   const officer = role === 'officer' || role === 'admin';
+  const readbackText = autoSubmitted ? autoIngestReadback(incident) : confirmationReadback(incident);
 
   useEffect(() => {
-    if (spoken.current || !prefs.readBack || officer) return;
+    if (spoken.current || !prefs.readBack) return;
+    if (officer && !autoSubmitted) return;
     spoken.current = true;
-    void speak(confirmationReadback(incident), { key: `confirm-${incident.id}`, interrupt: true });
-  }, [incident, prefs.readBack, officer, speak]);
+    void speak(readbackText, { key: `confirm-${incident.id}`, interrupt: true });
+  }, [incident.id, prefs.readBack, officer, autoSubmitted, readbackText, speak]);
 
   const steps = [
     { icon: CircleCheck, title: 'Received', body: 'Your report is on the Operations Center map now.' },
@@ -36,7 +46,14 @@ export default function ReportConfirmation({ incident, onAnother }: { incident: 
           <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500 shadow-lg shadow-emerald-900/30">
             <CircleCheck className="h-9 w-9" />
           </span>
-          <h2 className="mt-4 text-2xl font-bold tracking-tight">Report sent</h2>
+          {autoSubmitted && (
+            <span className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+              <Radio className="h-3.5 w-3.5" /> Hands-free auto-submitted
+            </span>
+          )}
+          <h2 className="mt-4 text-2xl font-bold tracking-tight">
+            {autoSubmitted ? 'Report auto-submitted' : 'Report sent'}
+          </h2>
           <p className="mt-1 text-sm text-navy-100">
             {categoryMeta(incident.category).label} near {shortAddress(incident.address) || 'the pinned location'}
           </p>
@@ -63,7 +80,7 @@ export default function ReportConfirmation({ incident, onAnother }: { incident: 
             })}
           </ol>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
-            <ListenButton text={confirmationReadback(incident)} speechKey={`confirm-${incident.id}`} label="Hear confirmation" size="md" />
+            <ListenButton text={readbackText} speechKey={`confirm-${incident.id}`} label="Hear confirmation" size="md" />
             <ButtonLink to={officer ? '/ops' : '/home'} variant="secondary" icon={officer ? <MonitorDot className="h-4 w-4" /> : <LayoutDashboard className="h-4 w-4" />}>
               {officer ? 'Operations Center' : 'My dashboard'}
             </ButtonLink>

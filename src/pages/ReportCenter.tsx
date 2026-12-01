@@ -1,13 +1,18 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, CirclePlay, Keyboard, Mic, Store, Zap } from 'lucide-react';
 import type { Incident } from '../types';
 import { REPORT_FILM_DURATION } from '../film/filmMeta';
 import { formatTime } from '../film/time';
 import { useAuth } from '../context/AuthContext';
+import { useIncidents } from '../context/IncidentContext';
 import { useProfile } from '../context/ProfileContext';
+import { useToast } from '../context/ToastContext';
 import type { CapturedReport } from '../lib/live';
-import { cn } from '../lib/format';
+import { currentPosition, isWithinDmcBounds, reverseGeocode, type Place } from '../lib/geo';
+import { speech } from '../lib/speech';
+import { categoryMeta } from '../lib/taxonomy';
+import { cn, shortAddress } from '../lib/format';
 import PageHeader, { PageContainer } from '../components/layout/PageHeader';
 import BrandImage from '../components/brand/BrandImage';
 import { Banner } from '../components/ui/Feedback';
@@ -18,13 +23,35 @@ import ReportForm from '../components/report/ReportForm';
 import ReviewSubmit from '../components/report/ReviewSubmit';
 import QuickAlert from '../components/report/QuickAlert';
 import ReportConfirmation from '../components/report/ReportConfirmation';
-import { emptyDraft, mergeCapture, type ReportDraft } from '../components/report/draft';
+import {
+  AUTO_INGEST_DELAY_MS,
+  canAutoIngestDraft,
+  draftToInput,
+  emptyDraft,
+  mergeCapture,
+  resolveCapturePlace,
+  type AutoIngestState,
+  type GpsStatus,
+  type ReportDraft,
+} from '../components/report/draft';
 import type { BrandImageName } from '../lib/brand';
 
 type Mode = 'voice' | 'form' | 'quick';
 type Step = 'choose' | Mode | 'review' | 'done';
 
 const DRAFT_KEY = 'dt-report-draft-v1';
+const HANDS_FREE_KEY = 'dt-hands-free-ingest';
+
+function loadHandsFree(): boolean {
+  try {
+    const raw = localStorage.getItem(HANDS_FREE_KEY);
+    if (raw === '0' || raw === 'false') return false;
+    if (raw === '1' || raw === 'true') return true;
+  } catch {
+    /* ignore */
+  }
+  return true;
+}
 
 function loadDraft(): ReportDraft | null {
   try {
@@ -74,16 +101,122 @@ const METHODS: {
 
 export default function ReportCenter() {
   const [params, setParams] = useSearchParams();
-  const { role } = useAuth();
+  const { role, displayName } = useAuth();
+  const { createIncident } = useIncidents();
   const { profile } = useProfile();
+  const { push: pushToast } = useToast();
+  const officer = role === 'officer' || role === 'admin';
   const initialMode = params.get('mode');
   const [step, setStep] = useState<Step>(() =>
     initialMode === 'voice' || initialMode === 'form' || initialMode === 'quick' ? initialMode : 'choose',
   );
   const [draft, setDraftState] = useState<ReportDraft>(() => loadDraft() ?? emptyDraft());
   const [filed, setFiled] = useState<Incident | null>(null);
+  const [autoSubmitted, setAutoSubmitted] = useState(false);
 
-  const setDraft = useCallback((fn: (d: ReportDraft) => ReportDraft) => setDraftState(fn), []);
+  // Patrol hands-free auto-ingestion & DMC-bounded GPS fallback pin.
+  const [handsFreePref, setHandsFreePref] = useState<boolean>(loadHandsFree);
+  const handsFree = officer && handsFreePref;
+  const [gpsPlace, setGpsPlace] = useState<Place | null>(null);
+  const [gpsStatus, setGpsStatus] = useState<GpsStatus>('idle');
+  const [autoIngest, setAutoIngest] = useState<AutoIngestState>({ status: 'idle' });
+
+  const mountedRef = useRef(true);
+  const draftRef = useRef(draft);
+  const gpsPlaceRef = useRef<Place | null>(null);
+  const gpsSeqRef = useRef(0);
+  const captureSeqRef = useRef(0);
+  const autoSubmittingRef = useRef(false);
+  const officerRef = useRef(officer);
+  const handsFreeRef = useRef(handsFree);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+  useEffect(() => {
+    officerRef.current = officer;
+    handsFreeRef.current = handsFree;
+  }, [officer, handsFree]);
+
+  const setDraft = useCallback((fn: (d: ReportDraft) => ReportDraft) => {
+    setDraftState((prev) => {
+      const next = fn(prev);
+      draftRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const fetchPatrolGps = useCallback((markLocating: boolean) => {
+    const seq = ++gpsSeqRef.current;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      if (markLocating) setGpsStatus('unavailable');
+      return;
+    }
+    if (markLocating) setGpsStatus('locating');
+    void currentPosition(10_000)
+      .then((pos) => {
+        if (!mountedRef.current || seq !== gpsSeqRef.current) return;
+        if (!isWithinDmcBounds(pos.lat, pos.lng)) {
+          gpsPlaceRef.current = null;
+          setGpsPlace(null);
+          setGpsStatus('outside');
+          return;
+        }
+        gpsPlaceRef.current = pos;
+        setGpsPlace(pos);
+        setGpsStatus('ready');
+        void reverseGeocode(pos.lat, pos.lng).then((address) => {
+          if (!mountedRef.current || seq !== gpsSeqRef.current || !address) return;
+          const enriched: Place = { ...pos, address };
+          gpsPlaceRef.current = enriched;
+          setGpsPlace(enriched);
+          setDraft((d) =>
+            d.place && !d.place.address && d.place.lat === pos.lat && d.place.lng === pos.lng
+              ? { ...d, place: enriched }
+              : d,
+          );
+        });
+      })
+      .catch((err: unknown) => {
+        if (!mountedRef.current || seq !== gpsSeqRef.current) return;
+        gpsPlaceRef.current = null;
+        setGpsPlace(null);
+        const msg = err instanceof Error ? err.message : '';
+        setGpsStatus(/denied/i.test(msg) ? 'denied' : 'unavailable');
+      });
+  }, [setDraft]);
+
+  // Obtain patrol GPS fallback pin on mount for officers so hands-free voice
+  // reports have a valid DMC-bounded pin ready immediately.
+  useEffect(() => {
+    if (!officer) return;
+    fetchPatrolGps(false);
+  }, [officer, fetchPatrolGps]);
+
+  const refreshGps = useCallback(() => {
+    if (!officer) return;
+    fetchPatrolGps(true);
+  }, [officer, fetchPatrolGps]);
+
+  const setHandsFree = useCallback((enabled: boolean) => {
+    setHandsFreePref(enabled);
+    try {
+      localStorage.setItem(HANDS_FREE_KEY, enabled ? '1' : '0');
+    } catch {
+      /* ignore */
+    }
+    if (!enabled) {
+      setAutoIngest((prev) =>
+        prev.status === 'countdown' || prev.status === 'resolving' ? { status: 'cancelled' } : prev,
+      );
+    }
+  }, []);
 
   // Keep an in-progress draft across reloads (photos excluded).
   useEffect(() => {
@@ -99,29 +232,146 @@ export default function ReportCenter() {
     }
   }, [draft, step]);
 
-  const go = (next: Step) => {
-    setStep(next);
-    if (next === 'voice' || next === 'form' || next === 'quick') {
-      setDraft((d) => ({ ...d, method: next === 'voice' ? 'voice' : next === 'quick' ? 'quick' : d.method === 'voice' ? 'voice' : 'form' }));
-      setParams({ mode: next }, { replace: true });
-    } else if (next === 'choose') {
-      setParams({}, { replace: true });
+  const go = useCallback(
+    (next: Step) => {
+      if (next !== 'voice') {
+        captureSeqRef.current += 1;
+        setAutoIngest({ status: 'idle' });
+      }
+      setStep(next);
+      if (next === 'voice' || next === 'form' || next === 'quick') {
+        setDraft((d) => ({
+          ...d,
+          method: next === 'voice' ? 'voice' : next === 'quick' ? 'quick' : d.method === 'voice' ? 'voice' : 'form',
+        }));
+        setParams({ mode: next }, { replace: true });
+      } else if (next === 'choose') {
+        setParams({}, { replace: true });
+      }
+      document.getElementById('main')?.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [setDraft, setParams],
+  );
+
+  const onSubmitted = useCallback(
+    (inc: Incident, wasAutoSubmitted = false) => {
+      setFiled(inc);
+      setAutoSubmitted(wasAutoSubmitted);
+      const fresh = emptyDraft();
+      draftRef.current = fresh;
+      setDraftState(fresh);
+      go('done');
+    },
+    [go],
+  );
+
+  const submitAutoIngest = useCallback(async () => {
+    if (autoSubmittingRef.current) return;
+    const current = draftRef.current;
+    if (!canAutoIngestDraft(current)) {
+      setAutoIngest({ status: 'needs-location', hint: current.locationHint || undefined });
+      return;
     }
-    document.getElementById('main')?.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+    autoSubmittingRef.current = true;
+    setAutoIngest({ status: 'submitting' });
+    try {
+      const incident = await createIncident(
+        draftToInput(current, {
+          source: officer ? 'officer' : 'business',
+          reporterName: officer ? displayName : (profile?.businessName ?? displayName),
+          businessId: officer ? undefined : profile?.id,
+          contactPhone: officer ? undefined : profile?.phone,
+        }),
+      );
+      if (!mountedRef.current) return;
+      speech.chime('success');
+      pushToast({
+        tone: 'success',
+        title: 'Report auto-submitted',
+        body: `${incident.ref} · ${categoryMeta(incident.category).label} near ${shortAddress(incident.address) || 'pinned location'}`,
+      });
+      setAutoIngest({ status: 'idle' });
+      onSubmitted(incident, true);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      speech.chime('high');
+      setAutoIngest({
+        status: 'error',
+        message: err instanceof Error ? err.message : 'Could not auto-submit the report. Try again or review it manually.',
+      });
+    } finally {
+      autoSubmittingRef.current = false;
+    }
+  }, [createIncident, displayName, officer, onSubmitted, profile, pushToast]);
 
-  const onCapture = useCallback((c: CapturedReport) => setDraft((d) => mergeCapture({ ...d, method: 'voice' }, c, profile)), [profile, setDraft]);
-  const onTranscript = useCallback((text: string) => setDraft((d) => (d.transcript === text ? d : { ...d, transcript: text })), [setDraft]);
+  // Execute hands-free auto-submit when the 5-second countdown completes.
+  useEffect(() => {
+    if (step !== 'voice' || autoIngest.status !== 'countdown') return;
+    const remaining = Math.max(0, autoIngest.deadline - Date.now());
+    const t = window.setTimeout(() => {
+      void submitAutoIngest();
+    }, remaining);
+    return () => window.clearTimeout(t);
+  }, [step, autoIngest, submitAutoIngest]);
 
-  const onSubmitted = (inc: Incident) => {
-    setFiled(inc);
-    setDraftState(emptyDraft());
-    go('done');
-  };
+  const cancelAutoIngest = useCallback(() => {
+    captureSeqRef.current += 1;
+    setAutoIngest({ status: 'cancelled' });
+  }, []);
+
+  const onSessionStart = useCallback(() => {
+    setAutoIngest({ status: 'idle' });
+    if (officerRef.current && !gpsPlaceRef.current) {
+      fetchPatrolGps(true);
+    }
+  }, [fetchPatrolGps]);
+
+  const onCapture = useCallback(
+    (c: CapturedReport) => {
+      const seq = ++captureSeqRef.current;
+      const merged = mergeCapture({ ...draftRef.current, method: 'voice' }, c, profile);
+      draftRef.current = merged;
+      setDraftState(merged);
+      if (handsFreeRef.current) {
+        setAutoIngest({ status: 'resolving' });
+      }
+      void resolveCapturePlace(merged, officerRef.current ? gpsPlaceRef.current : null).then((resolved) => {
+        if (!mountedRef.current || seq !== captureSeqRef.current) return;
+        let candidate = draftRef.current;
+        if (resolved.place) {
+          candidate = { ...draftRef.current, place: resolved.place };
+          draftRef.current = candidate;
+          setDraftState(candidate);
+        }
+        if (!handsFreeRef.current) return;
+        if (canAutoIngestDraft(candidate) && resolved.source !== 'none') {
+          speech.chime('normal');
+          setAutoIngest({
+            status: 'countdown',
+            deadline: Date.now() + AUTO_INGEST_DELAY_MS,
+            totalMs: AUTO_INGEST_DELAY_MS,
+            placeSource: resolved.source,
+          });
+        } else {
+          setAutoIngest({ status: 'needs-location', hint: candidate.locationHint || undefined });
+        }
+      });
+    },
+    [profile],
+  );
+
+  const onTranscript = useCallback(
+    (text: string) => setDraft((d) => (d.transcript === text ? d : { ...d, transcript: text })),
+    [setDraft],
+  );
 
   const startOver = () => {
-    setDraftState(emptyDraft());
+    const fresh = emptyDraft();
+    draftRef.current = fresh;
+    setDraftState(fresh);
     setFiled(null);
+    setAutoSubmitted(false);
+    setAutoIngest({ status: 'idle' });
     go('choose');
   };
 
@@ -235,7 +485,22 @@ export default function ReportCenter() {
       )}
 
       {step === 'voice' && (
-        <VoiceInterview draft={draft} onCapture={onCapture} onTranscript={onTranscript} onReview={() => go('review')} onUseForm={() => go('form')} />
+        <VoiceInterview
+          draft={draft}
+          onCapture={onCapture}
+          onTranscript={onTranscript}
+          onSessionStart={onSessionStart}
+          onReview={() => go('review')}
+          onUseForm={() => go('form')}
+          handsFree={handsFree}
+          onHandsFreeChange={officer ? setHandsFree : undefined}
+          gpsStatus={gpsStatus}
+          gpsPlace={gpsPlace}
+          onRefreshGps={officer ? refreshGps : undefined}
+          autoIngest={autoIngest}
+          onCancelAutoIngest={cancelAutoIngest}
+          onSendAutoIngestNow={() => void submitAutoIngest()}
+        />
       )}
 
       {step === 'form' && <ReportForm draft={draft} setDraft={setDraft} profile={profile} onReview={() => go('review')} />}
@@ -252,7 +517,7 @@ export default function ReportCenter() {
         />
       )}
 
-      {step === 'done' && filed && <ReportConfirmation incident={filed} onAnother={startOver} />}
+      {step === 'done' && filed && <ReportConfirmation incident={filed} autoSubmitted={autoSubmitted} onAnother={startOver} />}
     </PageContainer>
   );
 }

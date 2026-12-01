@@ -9,7 +9,7 @@ import type {
   VehicleDescription,
 } from '../../types';
 import type { CapturedReport, CapturedSubject, CapturedVehicle } from '../../lib/live';
-import type { Place } from '../../lib/geo';
+import { geocode, type Place } from '../../lib/geo';
 import { DMC_OUT_OF_BOUNDS_MESSAGE, isWithinDmcBounds } from '../../constants/dmcBounds';
 import { categoryFromLabel, categoryMeta, isCategoryKey, suggestPriority, toPriority } from '../../lib/taxonomy';
 import { generateId, shortAddress } from '../../lib/format';
@@ -151,11 +151,16 @@ export function mergeCapture(d: ReportDraft, c: CapturedReport, profile: UserPro
     fields.push('vehicles');
   }
   if (c.at_reporter_location && profile && !c.location_hint) {
-    next.place = businessPlace(profile);
-    fields.push('place');
+    const biz = businessPlace(profile);
+    if (biz && isWithinDmcBounds(biz.lat, biz.lng)) {
+      next.place = biz;
+      fields.push('place');
+    }
   }
-  if (c.location_hint?.trim()) {
-    next.locationHint = c.location_hint.trim();
+  const nextHint = c.location_hint?.trim();
+  if (nextHint) {
+    if (nextHint !== d.locationHint) next.place = null;
+    next.locationHint = nextHint;
     fields.push('place');
   }
   const when = c.occurred_at_hint?.trim();
@@ -255,6 +260,63 @@ export function validateDraft(d: ReportDraft): DraftIssue[] {
   return issues;
 }
 
+export type ResolvedPlaceSource = 'geocoded' | 'existing' | 'gps-fallback' | 'none';
+
+export type GpsStatus = 'idle' | 'locating' | 'ready' | 'outside' | 'denied' | 'unavailable';
+
+export const AUTO_INGEST_DELAY_MS = 5000;
+
+export type AutoIngestState =
+  | { status: 'idle' }
+  | { status: 'resolving' }
+  | { status: 'countdown'; deadline: number; totalMs: number; placeSource: Exclude<ResolvedPlaceSource, 'none'> }
+  | { status: 'submitting' }
+  | { status: 'needs-location'; hint?: string }
+  | { status: 'cancelled' }
+  | { status: 'error'; message: string };
+
+/**
+ * Resolve a valid DMC-bounded pin for a voice-captured draft:
+ * 1. If a spoken `locationHint` has not been pinned yet, geocode it within DMC bounds.
+ * 2. Otherwise keep an existing valid in-bounds pin.
+ * 3. Fall back to the officer's current GPS pin if it lies within DMC bounds.
+ */
+export async function resolveCapturePlace(
+  draft: Pick<ReportDraft, 'place' | 'locationHint'>,
+  fallbackPlace: Place | null,
+  geocodeFn: (query: string) => Promise<Place | null> = geocode,
+): Promise<{ place: Place | null; source: ResolvedPlaceSource }> {
+  const validFallback = fallbackPlace && isWithinDmcBounds(fallbackPlace.lat, fallbackPlace.lng) ? fallbackPlace : null;
+  const hint = draft.locationHint.trim();
+  if (hint && !draft.place) {
+    const hit = await geocodeFn(hint);
+    if (hit && isWithinDmcBounds(hit.lat, hit.lng)) {
+      return { place: hit, source: 'geocoded' };
+    }
+    if (validFallback) {
+      return { place: validFallback, source: 'gps-fallback' };
+    }
+    return { place: null, source: 'none' };
+  }
+  if (draft.place && isWithinDmcBounds(draft.place.lat, draft.place.lng)) {
+    return { place: draft.place, source: 'existing' };
+  }
+  if (validFallback) {
+    return { place: validFallback, source: 'gps-fallback' };
+  }
+  return { place: null, source: 'none' };
+}
+
+/**
+ * True when all required fields for hands-free patrol auto-ingestion are present:
+ * an incident category, a non-empty description, and a valid pin inside DMC bounds.
+ */
+export function canAutoIngestDraft(d: ReportDraft): boolean {
+  if (!d.category || !d.description.trim() || !d.place) return false;
+  if (!isWithinDmcBounds(d.place.lat, d.place.lng)) return false;
+  return validateDraft(d).length === 0;
+}
+
 export function suggestedTitle(d: ReportDraft): string {
   if (d.title.trim()) return d.title.trim();
   const cat = d.category ? categoryMeta(d.category).short : 'Report';
@@ -280,7 +342,10 @@ export function draftToInput(
         .filter(Boolean)
         .join(' '),
     transcript: d.transcript.trim() || undefined,
-    address: d.place?.address ?? d.locationHint ?? '',
+    address:
+      d.place?.address ||
+      d.locationHint ||
+      (d.place ? `${d.place.lat.toFixed(5)}, ${d.place.lng.toFixed(5)}` : ''),
     locationNote: [d.locationNote.trim(), d.locationHint && d.place?.address && !d.place.address.includes(d.locationHint) ? `Said: “${d.locationHint}”` : '']
       .filter(Boolean)
       .join(' · ') || undefined,
