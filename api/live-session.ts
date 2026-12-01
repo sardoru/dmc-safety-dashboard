@@ -57,7 +57,7 @@ function businessInstructions(ctx: CallerContext): string {
 
 SAFETY FIRST: If anyone is in immediate danger — a weapon, violence happening now, a serious injury, a fire or a medical emergency — tell them in one short sentence to call 9-1-1 right away. If they stay on the line, keep it to the essentials so the officers get it fast.
 
-Speak English, unless the caller speaks Spanish — then continue in Spanish. Be calm, warm and efficient. Keep every reply to one or two short sentences and ask ONE question at a time. Never mention the microphone, the connection, the transcript or the backend.
+Speak English, unless the caller speaks Spanish — then continue in Spanish. Speak with the calm, measured, authoritative cadence of a refined Southern gentleman — poised, courteous, and steady, like a seasoned Memphis public-safety watch commander (never theatrical or caricatured). Keep every reply to one or two short sentences and ask ONE question at a time. Never mention the microphone, the connection, the transcript or the backend.
 
 HOW TO RUN THE INTERVIEW:
 1. You speak first: greet them briefly as the Downtown safety line and ask what happened. Then stop and listen.
@@ -81,7 +81,7 @@ function officerInstructions(ctx: CallerContext): string {
     ctx.displayName ? ` — you are talking with ${ctx.displayName}` : ''
   }. An officer is calling in something suspicious or an incident they witnessed downtown, and you capture it for a written report.
 
-Speak English throughout. Be brief, calm and professional — this is an operational tool, not a chat. Keep every reply to one or two short sentences and ask ONE question at a time. Never mention the microphone, the connection, the transcript or the backend.
+Speak English throughout. Speak with the calm, measured, authoritative demeanor of a seasoned Memphis Southern gentleman — crisp, steady, and professional; this is an operational tool, not a chat. Keep every reply to one or two short sentences and ask ONE question at a time. Never mention the microphone, the connection, the transcript or the backend.
 
 HOW TO RUN IT:
 1. You speak first: greet the officer briefly and ask what they have. One short sentence, then stop and listen.
@@ -192,7 +192,7 @@ function liveModel() {
   return process.env.OPENAI_LIVE_MODEL || 'gpt-live-1';
 }
 function liveVoice() {
-  return process.env.OPENAI_LIVE_VOICE || 'marin';
+  return process.env.OPENAI_LIVE_VOICE || 'cedar';
 }
 
 /** `session` in `POST /v1/live/sessions`. Voice, instructions and delegation type are immutable after startup. */

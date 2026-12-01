@@ -55,9 +55,9 @@ export function officerAnnouncement(inc: Incident): string {
   const flags = [inc.happeningNow && 'happening now', inc.weaponsSeen && 'weapon reported', inc.injuries && 'injuries reported']
     .filter(Boolean)
     .join(', ');
-  const who = inc.source === 'officer' ? `by ${inc.reporterName}` : `by ${inc.reporterName}`;
+  const who = inc.source === 'scanner' ? 'from the Memphis Police scanner' : `by ${inc.reporterName}`;
   return speakable(
-    `New report. ${PRIORITY_WORDS[inc.priority]}. ${cat}${flags ? `, ${flags}` : ''}, near ${spokenPlace(inc)}. ${inc.title}. Reported ${who}.`,
+    `${inc.source === 'scanner' ? 'Scanner dispatch' : 'New report'}. ${PRIORITY_WORDS[inc.priority]}. ${cat}${flags ? `, ${flags}` : ''}, near ${spokenPlace(inc)}. ${inc.title}. ${inc.source === 'scanner' ? 'Logged' : 'Reported'} ${who}.`,
   );
 }
 

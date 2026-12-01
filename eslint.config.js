@@ -27,7 +27,7 @@ export default defineConfig([
     rules: { 'react-refresh/only-export-components': 'off' },
   },
   {
-    files: ['api/**/*.ts', 'scripts/**/*.ts'],
+    files: ['api/**/*.ts', 'scripts/**/*.ts', 'worker/**/*.ts'],
     languageOptions: { globals: globals.node },
   },
 ])

@@ -1,10 +1,12 @@
+import { useEffect, useState } from 'react';
 import { AudioLines, Copy, Database, Mail, Mic, RadioTower, RefreshCw } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useIncidents } from '../../context/IncidentContext';
 import { RADIO_BRIDGE_ENABLED, useRadio } from '../../context/RadioContext';
 import { useToast } from '../../context/ToastContext';
 import { useVoice } from '../../context/VoiceContext';
-import { plural } from '../../lib/format';
+import { apiFetch } from '../../lib/api';
+import { plural, timeAgo } from '../../lib/format';
 import { SITE_URL } from '../../lib/supabase';
 import { Button, IconButton } from '../ui/Button';
 import { Banner } from '../ui/Feedback';
@@ -67,12 +69,60 @@ interface SystemPanelProps {
   live: LiveSessionState;
 }
 
+interface ScannerWorkerTelemetry {
+  configured: boolean;
+  online: boolean;
+  loggedLast24h: number;
+  worker: {
+    worker_id: string;
+    status: string;
+    feed_label: string;
+    last_heartbeat_at: string;
+    last_transcript_at: string | null;
+    last_incident_at: string | null;
+    chunks_processed: number;
+    transcripts_count: number;
+    incidents_logged: number;
+    filtered_out_of_bounds: number;
+    last_error: string | null;
+  } | null;
+}
+
 /** Admin › System: is every integration connected, and what to set when it isn't. */
 export default function SystemPanel({ health, live }: SystemPanelProps) {
   const { isDemo } = useAuth();
   const { caps } = useIncidents();
   const { info, refreshInfo, voiceLabel } = useVoice();
   const { entries, wsStatus } = useRadio();
+  const [scannerFetched, setScannerFetched] = useState<{ nonce: number; data: ScannerWorkerTelemetry | null }>({
+    nonce: -1,
+    data: null,
+  });
+  const [scannerNonce, setScannerNonce] = useState(0);
+
+  useEffect(() => {
+    if (isDemo) return;
+    let cancelled = false;
+    apiFetch<ScannerWorkerTelemetry>('/api/scanner/ingest')
+      .then((data) => {
+        if (!cancelled) setScannerFetched({ nonce: scannerNonce, data });
+      })
+      .catch(() => {
+        if (!cancelled) setScannerFetched({ nonce: scannerNonce, data: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDemo, scannerNonce]);
+
+  const scannerStatus = isDemo ? null : scannerFetched.data;
+  const scannerLoading = !isDemo && scannerFetched.nonce !== scannerNonce;
+
+  const scannerCardHealth = scannerStatus?.online
+    ? { state: 'ok' as const, label: 'Listening' }
+    : scannerStatus?.worker?.status === 'error'
+      ? { state: 'warning' as const, label: 'Error' }
+      : health.scanner;
 
   const issues = countIssues(health);
   const checking = isChecking(health);
@@ -254,7 +304,7 @@ export default function SystemPanel({ health, live }: SystemPanelProps) {
                     label: 'Voices',
                     value: `${info.voices.length} · ${info.voiceSource === 'account' ? 'your ElevenLabs library' : 'premade voices'}`,
                   },
-                  { label: 'Default', value: defaultVoice ?? 'George' },
+                  { label: 'Default', value: defaultVoice ?? 'Davy' },
                   { label: 'Your voice', value: voiceLabel },
                 ]}
               />
@@ -305,18 +355,43 @@ export default function SystemPanel({ health, live }: SystemPanelProps) {
           </div>
         </IntegrationCard>
 
-        {/* ── Scanner bridge ──────────────────────────────────────────── */}
+        {/* ── Scanner worker & transcription ─────────────────────────── */}
         <IntegrationCard
           icon={<RadioTower className="h-[18px] w-[18px]" />}
-          title="Scanner transcription"
-          provider="Self-hosted radio bridge"
-          health={health.scanner}
+          title="Police scanner auto-logger"
+          provider="MPD scanner worker · DMC boundary geofenced"
+          health={scannerCardHealth}
+          footer={!isDemo ? <RecheckButton onClick={() => setScannerNonce((n) => n + 1)} busy={scannerLoading} /> : undefined}
         >
-          {!RADIO_BRIDGE_ENABLED ? (
+          {scannerStatus?.worker ? (
+            <>
+              <DetailList
+                items={[
+                  {
+                    label: 'Worker',
+                    value: scannerStatus.online ? `Listening · ${scannerStatus.worker.feed_label}` : `Offline (${scannerStatus.worker.status})`,
+                  },
+                  { label: 'Last heartbeat', value: timeAgo(new Date(scannerStatus.worker.last_heartbeat_at).getTime()) },
+                  { label: 'DMC logged (24h)', value: plural(scannerStatus.loggedLast24h, 'report') },
+                  {
+                    label: 'Filtered outside DMC',
+                    value: String(scannerStatus.worker.filtered_out_of_bounds ?? 0),
+                    mono: true,
+                  },
+                ]}
+              />
+              {scannerStatus.worker.last_error && (
+                <p className="text-[12px] text-amber-600 dark:text-amber-400">
+                  Last error: {scannerStatus.worker.last_error}
+                </p>
+              )}
+            </>
+          ) : !RADIO_BRIDGE_ENABLED ? (
             <>
               <p>
-                Optional. Connect the self-hosted radio-transcriptor bridge to merge live Memphis PD scanner transcriptions
-                into the activity feed. The scanner audio plays without it.
+                Run <Mono>npm run scanner:worker</Mono> (or deploy <Mono>worker/Dockerfile</Mono>) to listen continuously
+                to the Memphis PD scanner, parse dispatch callouts, verify they fall inside the DMC polygon, and pin them
+                to the map automatically.
               </p>
               <EnvList title="To enable" vars={ENV_SCANNER} />
             </>

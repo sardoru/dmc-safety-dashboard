@@ -41,7 +41,7 @@ export default function VoicePicker() {
       <div className="mb-3 flex items-center gap-2">
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle" />
-          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search voices — calm, British, narrator…" className="pl-9" />
+          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search voices — Southern, authoritative, calm…" className="pl-9" />
         </div>
       </div>
       {info.voiceSource === 'curated' && <p className="mb-2 text-[12px] text-subtle">Showing the standard voice set</p>}

@@ -314,12 +314,15 @@ class SpeechChannel {
 
   private pickBrowserVoice(): SpeechSynthesisVoice | undefined {
     const voices = window.speechSynthesis.getVoices().filter((v) => v.lang?.toLowerCase().startsWith('en'));
-    const prefer = [/natural/i, /google us english/i, /samantha/i, /aria/i, /jenny/i, /ava/i, /en-us/i];
+    const usVoices = voices.filter((v) => /en[-_]us/i.test(v.lang));
+    const pool = usVoices.length ? usVoices : voices;
+    // Prefer steady, deeper American male voices when falling back to browser speech.
+    const prefer = [/aaron/i, /alex/i, /andrew.*natural/i, /guy.*natural/i, /davis.*natural/i, /matthew/i, /google us english/i, /natural/i, /en[-_]us/i];
     for (const re of prefer) {
-      const hit = voices.find((v) => re.test(v.name) || re.test(v.lang));
+      const hit = pool.find((v) => re.test(v.name) || re.test(v.lang));
       if (hit) return hit;
     }
-    return voices[0];
+    return pool[0];
   }
 
   private async speakBrowser(job: Job): Promise<void> {
@@ -332,7 +335,8 @@ class SpeechChannel {
       await new Promise<void>((resolve) => {
         const u = new SpeechSynthesisUtterance(chunk);
         if (voice) u.voice = voice;
-        u.rate = 1.02;
+        u.rate = 0.96;
+        u.pitch = 0.92;
         u.onend = () => resolve();
         u.onerror = () => resolve();
         this.stopPlayback = () => {

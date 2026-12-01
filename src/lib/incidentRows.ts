@@ -15,7 +15,7 @@ import { generateId, incidentRef } from './format';
 export interface ReportRow {
   id: string;
   reporter_id: string | null;
-  source: 'officer' | 'business';
+  source: 'officer' | 'business' | 'scanner';
   kind: string;
   incident_type: string;
   description: string;
@@ -84,12 +84,13 @@ export function rowToIncident(r: ReportRow): Incident {
   const category = categoryFromLabel(r.incident_type);
   const createdAt = ts(r.created_at) ?? Date.now();
   const status = (STATUSES as string[]).includes(r.status) ? (r.status as IncidentStatus) : 'active';
-  const defaultName = r.source === 'officer' ? 'Public Safety' : 'Downtown business';
+  const defaultName =
+    r.source === 'scanner' ? 'MPD Police Scanner' : r.source === 'officer' ? 'Public Safety' : 'Downtown business';
   return {
     id: r.id,
     ref: incidentRef(r.id),
     source: r.source,
-    kind: (['voice', 'quick', 'incident', 'form'].includes(r.kind) ? r.kind : 'incident') as ReportKind,
+    kind: (['voice', 'quick', 'incident', 'form', 'scanner'].includes(r.kind) ? r.kind : 'incident') as ReportKind,
     category,
     categoryLabel: r.incident_type || categoryMeta(category).label,
     priority: toPriority(r.priority, categoryMeta(category).defaultPriority),
@@ -138,7 +139,7 @@ export interface CommunityReportRow {
   created_at: string;
   updated_at: string | null;
   occurred_at: string | null;
-  source: 'officer' | 'business';
+  source: 'officer' | 'business' | 'scanner';
   kind: string;
   incident_type: string;
   priority: number | null;
@@ -198,7 +199,7 @@ export function communityRowToIncident(r: CommunityReportRow, seenByViewer: stri
   const inc = rowToIncident({
     id: r.id,
     reporter_id: null,
-    source: r.source === 'officer' ? 'officer' : 'business',
+    source: r.source === 'scanner' ? 'scanner' : r.source === 'officer' ? 'officer' : 'business',
     kind: r.kind,
     incident_type: r.incident_type,
     description: r.description ?? '',

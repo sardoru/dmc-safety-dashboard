@@ -1,4 +1,4 @@
-import { Radio, Mic, FileText, Zap } from 'lucide-react';
+import { Radio, RadioTower, Mic, FileText, Zap } from 'lucide-react';
 import type { CategoryKey, Incident, IncidentStatus, Priority } from '../../types';
 import { categoryMeta, PRIORITIES, STATUSES } from '../../lib/taxonomy';
 import { cn } from '../../lib/format';
@@ -75,8 +75,9 @@ export function CategoryIcon({
 }
 
 export function KindTag({ kind, source }: { kind: Incident['kind']; source: Incident['source'] }) {
-  const Icon = kind === 'voice' ? Mic : kind === 'quick' ? Zap : source === 'officer' ? Radio : FileText;
-  const label = kind === 'voice' ? 'Voice interview' : kind === 'quick' ? 'Quick alert' : 'Report form';
+  const isScanner = kind === 'scanner' || source === 'scanner';
+  const Icon = isScanner ? RadioTower : kind === 'voice' ? Mic : kind === 'quick' ? Zap : source === 'officer' ? Radio : FileText;
+  const label = isScanner ? 'Police scanner' : kind === 'voice' ? 'Voice interview' : kind === 'quick' ? 'Quick alert' : 'Report form';
   return (
     <span className="inline-flex items-center gap-1 text-[12px] text-subtle" title={label}>
       <Icon className="h-3.5 w-3.5" aria-hidden />
@@ -87,6 +88,10 @@ export function KindTag({ kind, source }: { kind: Incident['kind']; source: Inci
 
 export function FlagTags({ incident, className }: { incident: Incident; className?: string }) {
   const flags = [
+    (incident.source === 'scanner' || incident.kind === 'scanner') && {
+      label: 'Police scanner',
+      cls: 'bg-navy-50 text-navy-700 ring-1 ring-inset ring-navy-600/20 dark:bg-navy-500/20 dark:text-gold-300',
+    },
     incident.happeningNow && { label: 'Happening now', cls: 'bg-red-600 text-white' },
     incident.weaponsSeen && { label: 'Weapon', cls: 'bg-red-50 text-red-700 ring-1 ring-inset ring-red-600/20 dark:bg-red-500/10 dark:text-red-300' },
     incident.injuries && { label: 'Injuries', cls: 'bg-red-50 text-red-700 ring-1 ring-inset ring-red-600/20 dark:bg-red-500/10 dark:text-red-300' },

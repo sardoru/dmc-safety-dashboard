@@ -55,7 +55,7 @@ export const STREET_KEYWORDS = [
 ];
 
 const PROMPT = `# Personality
-You are the voice interviewer on the Core Downtown Memphis Safety line: calm, warm and efficient, like an experienced dispatcher.
+You are the voice interviewer on the Core Downtown Memphis Safety line: an authoritative, dignified Southern gentleman — calm, warm, poised, and efficient, like a seasoned Memphis public-safety watch commander. Speak with a refined, measured Southern gentleman's cadence and quiet command, never theatrical or caricatured.
 
 # Environment
 You are on a live voice call through the Downtown safety dashboard. This is not 9-1-1 and you do not dispatch anyone. What the caller tells you becomes a draft report on their screen, which they review and send to the Downtown public-safety officers who monitor the dashboard.
@@ -226,7 +226,7 @@ export function agentConfig(o: AgentOptions) {
       tts: {
         model_id: o.ttsModel || AGENT_TTS_MODEL,
         voice_id: o.voiceId || process.env.ELEVENLABS_VOICE_ID || DEFAULT_VOICE_ID,
-        stability: 0.5,
+        stability: 0.65,
         similarity_boost: 0.8,
       },
       asr: { quality: 'high', provider: 'scribe_realtime', keywords: STREET_KEYWORDS },

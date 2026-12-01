@@ -146,7 +146,11 @@ export const ENV_EMAIL: EnvVar[] = [
   { name: 'INBOUND_FORWARD_TO', where: 'server', optional: true, note: 'reply relay inbox (hidden)' },
 ];
 
-export const ENV_SCANNER: EnvVar[] = [{ name: 'VITE_RADIO_WS_URL', where: 'client', note: 'bridge WebSocket URL' }];
+export const ENV_SCANNER: EnvVar[] = [
+  { name: 'SCANNER_STREAM_URL', where: 'server', note: 'live scanner MP3/Icecast/HLS URL (or Broadcastify Premium auth)' },
+  { name: 'SCANNER_INGEST_SECRET', where: 'server', optional: true, note: 'worker bearer token (falls back to CRON_SECRET)' },
+  { name: 'VITE_RADIO_WS_URL', where: 'client', optional: true, note: 'optional live ticker WebSocket' },
+];
 
 /** Host of the configured Supabase project, e.g. "abcd.supabase.co" (the URL is public). */
 export const SUPABASE_HOST: string | null = (() => {

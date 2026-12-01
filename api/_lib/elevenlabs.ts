@@ -15,8 +15,10 @@ const DIALOGUE_MAX_CHARS = 2000;
 
 export const DEFAULT_MODEL = 'eleven_v4';
 export const DEFAULT_FALLBACK_MODEL = 'eleven_multilingual_v2';
-/** "George" — a premade library voice every account can use. */
-export const DEFAULT_VOICE_ID = 'JBFqnCBsd6RMkjVDRZzb';
+/** "Davy" — warm, authoritative Southern gentleman default voice. */
+export const DEFAULT_VOICE_ID = 'vOj5BhTKs8hSXmFwHUk4';
+/** Safe premade American authoritative male fallback if a library voice isn't enabled on an account. */
+export const FALLBACK_VOICE_ID = 'pqHfZKP75CvOlQylNhV4';
 const OUTPUT_FORMAT = 'mp3_44100_128';
 
 export interface VoiceInfo {
@@ -32,22 +34,26 @@ export interface VoiceInfo {
 }
 
 /**
- * Premade ElevenLabs voices, used when the API key can't list voices
+ * Curated ElevenLabs voices, used when the API key can't list voices
  * (keys scoped to text-to-speech only lack `voices_read`).
  */
 export const CURATED_VOICES: VoiceInfo[] = [
-  { id: 'JBFqnCBsd6RMkjVDRZzb', name: 'George', description: 'Warm, steady narrator', accent: 'British', gender: 'male', age: 'middle aged' },
-  { id: 'EXAVITQu4vr4xnSDxMaL', name: 'Sarah', description: 'Calm, reassuring', accent: 'American', gender: 'female', age: 'young' },
+  { id: 'vOj5BhTKs8hSXmFwHUk4', name: 'Davy', description: 'Authoritative Southern gentleman', accent: 'American Southern', gender: 'male', age: 'middle aged' },
+  { id: 'DwEFbvGTcJhAk9eY9m0f', name: 'Mike', description: 'Deep, smooth Southern baritone', accent: 'American Southern', gender: 'male', age: 'middle aged' },
+  { id: 'FrS6cKLB1wg4WYgPa9GW', name: 'Wyatt', description: 'Seasoned mentor, measured and deep', accent: 'American', gender: 'male', age: 'middle aged' },
+  { id: 'pqHfZKP75CvOlQylNhV4', name: 'Bill', description: 'Wise, mature, authoritative', accent: 'American', gender: 'male', age: 'old' },
   { id: 'nPczCjzI2devNBz1zQrb', name: 'Brian', description: 'Deep, resonant', accent: 'American', gender: 'male', age: 'middle aged' },
+  { id: 'CwhRBWXzGAHq8TQ4Fs17', name: 'Roger', description: 'Easy-going, confident', accent: 'American', gender: 'male', age: 'middle aged' },
+  { id: 'EXAVITQu4vr4xnSDxMaL', name: 'Sarah', description: 'Calm, reassuring', accent: 'American', gender: 'female', age: 'young' },
   { id: 'cgSgspJ2msm6clMCkdW9', name: 'Jessica', description: 'Bright, expressive', accent: 'American', gender: 'female', age: 'young' },
-  { id: 'onwK4e9ZLuTAKqWW03F9', name: 'Daniel', description: 'Authoritative broadcaster', accent: 'British', gender: 'male', age: 'middle aged' },
-  { id: 'Xb7hH8MSUJpSbSDYk0k2', name: 'Alice', description: 'Clear, confident', accent: 'British', gender: 'female', age: 'middle aged' },
   { id: 'cjVigY5qzO86Huf0OWal', name: 'Eric', description: 'Friendly, smooth', accent: 'American', gender: 'male', age: 'middle aged' },
   { id: 'FGY2WhTYpPnrIDTdsKH5', name: 'Laura', description: 'Upbeat, quirky', accent: 'American', gender: 'female', age: 'young' },
   { id: 'TX3LPaxmHKxFdv7VOQHJ', name: 'Liam', description: 'Articulate, energetic', accent: 'American', gender: 'male', age: 'young' },
   { id: 'XrExE9yKIg1WjnnlVkGX', name: 'Matilda', description: 'Friendly, warm', accent: 'American', gender: 'female', age: 'middle aged' },
-  { id: 'CwhRBWXzGAHq8TQ4Fs17', name: 'Roger', description: 'Easy-going, confident', accent: 'American', gender: 'male', age: 'middle aged' },
   { id: 'SAz9YHcvj6GT2YYXdXww', name: 'River', description: 'Relaxed, neutral', accent: 'American', gender: 'neutral', age: 'middle aged' },
+  { id: 'JBFqnCBsd6RMkjVDRZzb', name: 'George', description: 'Warm, steady narrator', accent: 'British', gender: 'male', age: 'middle aged' },
+  { id: 'onwK4e9ZLuTAKqWW03F9', name: 'Daniel', description: 'Authoritative broadcaster', accent: 'British', gender: 'male', age: 'middle aged' },
+  { id: 'Xb7hH8MSUJpSbSDYk0k2', name: 'Alice', description: 'Clear, confident', accent: 'British', gender: 'female', age: 'middle aged' },
 ];
 
 export function elevenConfig() {
@@ -107,14 +113,16 @@ export async function synthesize(
   }
 
   let last = new TtsError(502, 'Speech synthesis failed');
-  for (const attempt of attempts) {
+  let activeVoiceId = voiceId;
+  for (let i = 0; i < attempts.length; i++) {
+    const attempt = attempts[i];
     const url =
       attempt.route === 'dialogue'
         ? `${BASE}/v1/text-to-dialogue/stream?output_format=${OUTPUT_FORMAT}`
-        : `${BASE}/v1/text-to-speech/${encodeURIComponent(voiceId)}/stream?output_format=${OUTPUT_FORMAT}`;
+        : `${BASE}/v1/text-to-speech/${encodeURIComponent(activeVoiceId)}/stream?output_format=${OUTPUT_FORMAT}`;
     const body =
       attempt.route === 'dialogue'
-        ? { inputs: [{ text, voice_id: voiceId }], model_id: attempt.model }
+        ? { inputs: [{ text, voice_id: activeVoiceId }], model_id: attempt.model }
         : { text, model_id: attempt.model };
 
     let resp: Response;
@@ -141,6 +149,12 @@ export async function synthesize(
       throw new TtsError(resp.status === 401 ? 503 : resp.status, message);
     }
     last = new TtsError(502, message);
+    // If a library voice isn't available on this account, fall back once to a premade authoritative American male voice.
+    if (resp.status === 404 && /voice/i.test(message) && activeVoiceId !== FALLBACK_VOICE_ID) {
+      activeVoiceId = FALLBACK_VOICE_ID;
+      i -= 1;
+      continue;
+    }
     // 400/404/422 = this route or model isn't available here: try the next one.
     if (![400, 404, 405, 422].includes(resp.status)) break;
   }

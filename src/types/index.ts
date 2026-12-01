@@ -83,8 +83,8 @@ export type Priority = 1 | 2 | 3 | 4;
 /** `active` is the stored value for a new, untouched report. */
 export type IncidentStatus = 'active' | 'acknowledged' | 'responding' | 'resolved' | 'dismissed';
 
-export type ReportSource = 'officer' | 'business';
-export type ReportKind = 'voice' | 'quick' | 'incident' | 'form';
+export type ReportSource = 'officer' | 'business' | 'scanner';
+export type ReportKind = 'voice' | 'quick' | 'incident' | 'form' | 'scanner';
 export type Visibility = 'community' | 'officers';
 
 export interface SubjectDescription {

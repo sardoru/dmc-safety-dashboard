@@ -289,7 +289,11 @@ export default function IncidentDetail({ incident: i, mode, now, onClose }: Inci
           <Section title="Reporter">
             <p className="text-[14px] font-medium text-ink">{i.reporterName}</p>
             <p className="text-[13px] text-muted">
-              {i.source === 'officer' ? 'Public-safety officer' : 'Member business'}
+              {i.source === 'scanner'
+                ? 'Automated police scanner dispatch'
+                : i.source === 'officer'
+                  ? 'Public-safety officer'
+                  : 'Member business'}
               {i.visibility === 'officers' ? ' · shared with officers only' : ' · shared with nearby businesses'}
             </p>
             {i.contactOk && i.contactPhone ? (
@@ -304,7 +308,7 @@ export default function IncidentDetail({ incident: i, mode, now, onClose }: Inci
 
         {i.transcript && (officer || mode === 'reporter') && (
           <Section
-            title="Interview transcript"
+            title={i.source === 'scanner' ? 'Scanner radio transcript' : 'Interview transcript'}
             action={
               <button type="button" onClick={() => setShowTranscript((s) => !s)} className="inline-flex items-center gap-1 text-[12px] font-semibold text-muted hover:text-ink">
                 {showTranscript ? 'Hide' : 'Show'} <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', showTranscript && 'rotate-180')} />
@@ -314,7 +318,11 @@ export default function IncidentDetail({ incident: i, mode, now, onClose }: Inci
             {showTranscript ? (
               <p className="whitespace-pre-line rounded-xl bg-surface-2 p-3 text-[13px] leading-relaxed text-ink-2">{i.transcript}</p>
             ) : (
-              <p className="text-[13px] text-subtle">The caller’s words from the voice interview.</p>
+              <p className="text-[13px] text-subtle">
+                {i.source === 'scanner'
+                  ? 'The transcribed police scanner dispatch.'
+                  : 'The caller’s words from the voice interview.'}
+              </p>
             )}
           </Section>
         )}

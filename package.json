@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test:api": "tsx scripts/api-harness.ts"
+    "test:api": "tsx scripts/api-harness.ts",
+    "scanner:worker": "tsx worker/scanner-worker.ts"
   },
   "dependencies": {
     "@elevenlabs/client": "^1.26.0",

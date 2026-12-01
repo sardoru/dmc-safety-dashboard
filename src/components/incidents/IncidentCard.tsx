@@ -79,7 +79,7 @@ export default function IncidentCard({ incident: i, now, selected, onClick, repo
           </div>
           {!reporterView && !compact && (
             <p className="mt-2 truncate text-[12px] text-subtle">
-              {i.source === 'officer' ? 'Officer report' : i.reporterName}
+              {i.source === 'scanner' ? i.reporterName : i.source === 'officer' ? 'Officer report' : i.reporterName}
               {i.assignedName && <> · <span className="text-ink-2">{i.assignedName}</span></>}
             </p>
           )}

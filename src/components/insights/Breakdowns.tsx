@@ -1,4 +1,4 @@
-import { FileText, ListChecks, MapPinned, Mic, Radio, Shapes, ShieldCheck, Store, Zap } from 'lucide-react';
+import { FileText, ListChecks, MapPinned, Mic, Radio, RadioTower, Shapes, ShieldCheck, Store, Zap } from 'lucide-react';
 import type { CategoryKey, IncidentStatus } from '../../types';
 import { categoryMeta, PRIORITY_LIST, STATUSES } from '../../lib/taxonomy';
 import { cn, timeAgo } from '../../lib/format';
@@ -205,12 +205,14 @@ export function SourceCard({
       <ul className="space-y-3">
         {row('business', Store, 'Businesses', reporters.business)}
         {row('officer', ShieldCheck, 'Officers', reporters.officer)}
+        {row('scanner', RadioTower, 'Police scanner', reporters.scanner)}
       </ul>
       <h4 className="mb-2 mt-5 text-[12px] font-semibold text-muted">Channel</h4>
       <ul className="space-y-3">
         {row('voice', Mic, 'Voice interview', channels.voice)}
         {row('form', FileText, 'Report form', channels.form)}
         {row('quick', Zap, 'Quick alert', channels.quick)}
+        {row('scanner', RadioTower, 'Auto-logged scanner', channels.scanner)}
       </ul>
     </Card>
   );

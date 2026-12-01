@@ -106,8 +106,8 @@ export interface InsightsData {
   hotspots: Hotspot[];
   heat: HeatData;
   statuses: { status: IncidentStatus; count: number }[];
-  reporters: { business: number; officer: number };
-  channels: { voice: number; form: number; quick: number };
+  reporters: { business: number; officer: number; scanner: number };
+  channels: { voice: number; form: number; quick: number; scanner: number };
 }
 
 const STATUS_ORDER: IncidentStatus[] = ['active', 'acknowledged', 'responding', 'resolved', 'dismissed'];
@@ -127,8 +127,8 @@ export function computeInsights(incidents: Incident[], key: RangeKey, now: numbe
   const statusCounts = new Map<IncidentStatus, number>();
   const grid = Array.from({ length: 7 }, () => new Array<number>(24).fill(0));
   const places = new Map<string, { count: number; last: number; worst: Priority; cats: Map<CategoryKey, number> }>();
-  const reporters = { business: 0, officer: 0 };
-  const channels = { voice: 0, form: 0, quick: 0 };
+  const reporters = { business: 0, officer: 0, scanner: 0 };
+  const channels = { voice: 0, form: 0, quick: 0, scanner: 0 };
   const ackTimes: number[] = [];
   const resolveTimes: number[] = [];
   let highCount = 0;
@@ -161,8 +161,9 @@ export function computeInsights(incidents: Incident[], key: RangeKey, now: numbe
     spot.cats.set(inc.category, (spot.cats.get(inc.category) ?? 0) + 1);
     places.set(place, spot);
 
-    reporters[inc.source === 'officer' ? 'officer' : 'business'] += 1;
-    if (inc.kind === 'voice') channels.voice += 1;
+    reporters[inc.source === 'scanner' ? 'scanner' : inc.source === 'officer' ? 'officer' : 'business'] += 1;
+    if (inc.kind === 'scanner' || inc.source === 'scanner') channels.scanner += 1;
+    else if (inc.kind === 'voice') channels.voice += 1;
     else if (inc.kind === 'quick') channels.quick += 1;
     else channels.form += 1;
 
