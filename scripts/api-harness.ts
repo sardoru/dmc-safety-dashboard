@@ -185,7 +185,7 @@ async function main() {
   let r = await run('api/tts.ts', 'GET', null);
   check('GET without auth → 401', r.statusCode === 401, r.data);
   r = await run('api/tts.ts', 'GET', 'tok-biz');
-  check('GET unconfigured → configured:false, curated voices (Southern default Davy)', r.statusCode === 200 && r.data.configured === false && r.data.voiceSource === 'curated' && r.data.voices.length === 16 && r.data.defaultVoiceId === 'vOj5BhTKs8hSXmFwHUk4' && r.data.voices[0]?.name === 'Davy' && r.data.model === 'eleven_v4', r.data);
+  check('GET unconfigured → configured:false, curated voices (Southern default Joseph)', r.statusCode === 200 && r.data.configured === false && r.data.voiceSource === 'curated' && r.data.voices.length === 16 && r.data.defaultVoiceId === 'oFoV1sxkPgfSMBqWZKyp' && r.data.voices[0]?.name === 'Joseph' && r.data.model === 'eleven_v4', r.data);
   r = await run('api/tts.ts', 'POST', 'tok-biz', { text: 'hello' });
   check('POST unconfigured → 503', r.statusCode === 503, r.data);
 
@@ -221,13 +221,13 @@ async function main() {
   r = await run('api/tts.ts', 'POST', 'tok-off', { text: 'Fallback please', voiceId: 'bad id!!' });
   const ttsCalls = calls.filter((c) => c.url.includes('api.elevenlabs.io'));
   check('fallback: 3 attempts, ends on eleven_multilingual_v2', r.statusCode === 200 && ttsCalls.length === 3 && r.headers['x-tts-model'] === 'eleven_multilingual_v2' && r.headers['x-tts-route'] === 'tts', { n: ttsCalls.length, h: r.headers });
-  check('invalid voiceId falls back to default Davy (Southern gentleman)', ttsCalls[1]?.url.includes('/vOj5BhTKs8hSXmFwHUk4/stream'), ttsCalls[1]?.url);
+  check('invalid voiceId falls back to default Joseph (Southern gentleman)', ttsCalls[1]?.url.includes('/oFoV1sxkPgfSMBqWZKyp/stream'), ttsCalls[1]?.url);
 
   // Voice-not-found 404 falls back cleanly to premade authoritative male voice Bill (pqHfZKP75CvOlQylNhV4).
   upstream = (url, init) => {
     if (url.includes('text-to-dialogue')) {
       const b = JSON.parse(String((init as RequestInit).body));
-      if (b.inputs?.[0]?.voice_id === 'vOj5BhTKs8hSXmFwHUk4') return json(404, { detail: { message: 'Voice not found' } });
+      if (b.inputs?.[0]?.voice_id === 'oFoV1sxkPgfSMBqWZKyp') return json(404, { detail: { message: 'Voice not found' } });
       return new Response(new Uint8Array([7, 8, 9]), { status: 200, headers: { 'content-type': 'audio/mpeg' } });
     }
     return null;

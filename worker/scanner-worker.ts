@@ -175,6 +175,10 @@ async function transcribeWav(wav: Buffer): Promise<string> {
   }
   const text = (data.text || '').replace(/\s+/g, ' ').trim();
   if (!text || HALLUCINATION_RE.test(text)) return '';
+  // Guard against STT echoing the vocabulary prompt back on quiet static bursts.
+  if (/memphis police department \(mpd\) and shelby county radio dispatch/i.test(text) || /streets and landmarks:\s*beale street/i.test(text)) {
+    return '';
+  }
   return text;
 }
 

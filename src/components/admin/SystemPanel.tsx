@@ -304,7 +304,7 @@ export default function SystemPanel({ health, live }: SystemPanelProps) {
                     label: 'Voices',
                     value: `${info.voices.length} · ${info.voiceSource === 'account' ? 'your ElevenLabs library' : 'premade voices'}`,
                   },
-                  { label: 'Default', value: defaultVoice ?? 'Davy' },
+                  { label: 'Default', value: defaultVoice ?? 'Joseph' },
                   { label: 'Your voice', value: voiceLabel },
                 ]}
               />

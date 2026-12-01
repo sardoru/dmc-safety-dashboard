@@ -15,8 +15,8 @@ const DIALOGUE_MAX_CHARS = 2000;
 
 export const DEFAULT_MODEL = 'eleven_v4';
 export const DEFAULT_FALLBACK_MODEL = 'eleven_multilingual_v2';
-/** "Davy" — warm, authoritative Southern gentleman default voice. */
-export const DEFAULT_VOICE_ID = 'vOj5BhTKs8hSXmFwHUk4';
+/** "Joseph" — deep, resonant authoritative Southern gentleman default voice. */
+export const DEFAULT_VOICE_ID = 'oFoV1sxkPgfSMBqWZKyp';
 /** Safe premade American authoritative male fallback if a library voice isn't enabled on an account. */
 export const FALLBACK_VOICE_ID = 'pqHfZKP75CvOlQylNhV4';
 const OUTPUT_FORMAT = 'mp3_44100_128';
@@ -38,9 +38,9 @@ export interface VoiceInfo {
  * (keys scoped to text-to-speech only lack `voices_read`).
  */
 export const CURATED_VOICES: VoiceInfo[] = [
-  { id: 'vOj5BhTKs8hSXmFwHUk4', name: 'Davy', description: 'Authoritative Southern gentleman', accent: 'American Southern', gender: 'male', age: 'middle aged' },
-  { id: 'DwEFbvGTcJhAk9eY9m0f', name: 'Mike', description: 'Deep, smooth Southern baritone', accent: 'American Southern', gender: 'male', age: 'middle aged' },
-  { id: 'FrS6cKLB1wg4WYgPa9GW', name: 'Wyatt', description: 'Seasoned mentor, measured and deep', accent: 'American', gender: 'male', age: 'middle aged' },
+  { id: 'oFoV1sxkPgfSMBqWZKyp', name: 'Joseph', description: 'Deep, authoritative Southern baritone', accent: 'American Southern', gender: 'male', age: 'middle aged' },
+  { id: 'A18diVRGRYJH7dKHIDMo', name: 'Jesse', description: 'Warm Georgia Southern baritone', accent: 'American Southern', gender: 'male', age: 'middle aged' },
+  { id: 'lnbHqRFwMGU7M66Bf2ny', name: 'Theo Duclair', description: 'Smooth Southern gentleman storyteller', accent: 'American Southern', gender: 'male', age: 'middle aged' },
   { id: 'pqHfZKP75CvOlQylNhV4', name: 'Bill', description: 'Wise, mature, authoritative', accent: 'American', gender: 'male', age: 'old' },
   { id: 'nPczCjzI2devNBz1zQrb', name: 'Brian', description: 'Deep, resonant', accent: 'American', gender: 'male', age: 'middle aged' },
   { id: 'CwhRBWXzGAHq8TQ4Fs17', name: 'Roger', description: 'Easy-going, confident', accent: 'American', gender: 'male', age: 'middle aged' },
