@@ -336,7 +336,7 @@ let stopping = false;
 let activeChild: ReturnType<typeof spawn> | null = null;
 
 function startHealthServer() {
-  const port = Number(process.env.SCANNER_HEALTH_PORT);
+  const port = Number(process.env.PORT || process.env.SCANNER_HEALTH_PORT);
   if (!port || !Number.isFinite(port)) return;
   const server = createServer((req, res) => {
     if (req.url === '/health') {
@@ -356,18 +356,51 @@ function startHealthServer() {
     res.writeHead(404);
     res.end();
   });
-  server.listen(port, () => console.log(`[scanner-worker] health server listening on :${port}/health`));
+  server.listen(port, '0.0.0.0', () => console.log(`[scanner-worker] health server listening on 0.0.0.0:${port}/health`));
 }
 
 async function runStreamLoop(): Promise<void> {
-  const stream = resolveStreamConfig();
+  startHealthServer();
+
+  let stream: { url: string; headers?: string };
+  try {
+    stream = resolveStreamConfig();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    metrics.status = 'idle';
+    metrics.lastError = msg;
+    console.warn(`[scanner-worker] standby — ${msg}`);
+    await sendHeartbeat({
+      workerId: WORKER_ID,
+      status: 'idle',
+      feedLabel: CHANNEL_LABEL,
+      lastError: msg,
+    });
+    // Stay alive on standby when running as a hosted service (Railway/Docker with PORT set)
+    // so the container stays healthy until stream credentials are added and trigger a restart.
+    if (process.env.PORT || process.env.SCANNER_HEALTH_PORT) {
+      const idleBeat = setInterval(() => {
+        void sendHeartbeat({ workerId: WORKER_ID, status: 'idle', feedLabel: CHANNEL_LABEL, lastError: msg });
+      }, HEARTBEAT_INTERVAL_MS);
+      await new Promise<void>((resolveStop) => {
+        const check = setInterval(() => {
+          if (stopping) {
+            clearInterval(check);
+            clearInterval(idleBeat);
+            resolveStop();
+          }
+        }, 500);
+      });
+      return;
+    }
+    throw err;
+  }
+
   console.log(
     `[scanner-worker] starting (${WORKER_ID}) — feed="${CHANNEL_LABEL}" ` +
       `mode=${INGEST_URL ? `http(${INGEST_URL})` : directSupabase ? 'direct-supabase' : 'dry-run'} ` +
       `vad=${VAD_THRESHOLD}`,
   );
-
-  startHealthServer();
 
   const heartbeatTimer = setInterval(() => {
     void sendHeartbeat({
