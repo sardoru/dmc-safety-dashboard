@@ -118,6 +118,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     ? body.context.filter((x): x is string => typeof x === 'string').slice(-6)
     : undefined;
 
+  const audioBuffer =
+    typeof body.audioBase64 === 'string' && body.audioBase64.length > 0 && body.audioBase64.length <= 7_000_000
+      ? Buffer.from(body.audioBase64, 'base64')
+      : undefined;
+  const audioContentType = body.audioContentType === 'audio/wav' ? 'audio/wav' : 'audio/mpeg';
+  const audioDurationSeconds =
+    typeof body.audioDurationSeconds === 'number' && Number.isFinite(body.audioDurationSeconds)
+      ? body.audioDurationSeconds
+      : undefined;
+
   try {
     const outcome = await ingestScannerTransmission(
       {
@@ -127,6 +137,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         feedId: typeof body.feedId === 'string' ? body.feedId : undefined,
         receivedAt: typeof body.receivedAt === 'string' || typeof body.receivedAt === 'number' ? body.receivedAt : undefined,
         dryRun: body.dryRun === true,
+        audioBuffer,
+        audioContentType,
+        audioDurationSeconds,
       },
       { supabase: sb },
     );

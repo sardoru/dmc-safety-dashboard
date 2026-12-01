@@ -72,6 +72,11 @@ function asVehicles(value: unknown): VehicleDescription[] {
     .map((v) => ({ ...(v as object), id: typeof v.id === 'string' ? v.id : generateId() }) as VehicleDescription);
 }
 
+/** True when a report originated from the automated Memphis PD police scanner worker. */
+export function isScannerReport(inc: Pick<Incident, 'source' | 'kind' | 'reporterName'>): boolean {
+  return inc.source === 'scanner' || inc.kind === 'scanner' || /^mpd\s+(police\s+)?scanner/i.test(inc.reporterName);
+}
+
 /** First sentence-ish of a description, for rows saved before titles existed. */
 export function deriveTitle(description: string, fallback: string): string {
   // No regex lookbehind here: older iOS Safari can't parse it.

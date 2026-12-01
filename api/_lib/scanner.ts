@@ -29,6 +29,59 @@ import { distanceMeters, geocodeWithinDmc, isWithinDmcBounds, looksOutsideDownto
 export const DEFAULT_MIN_CONFIDENCE = 0.65;
 export const DEDUPE_WINDOW_MS = 20 * 60_000;
 export const DEDUPE_RADIUS_METERS = 180;
+export const SCANNER_AUDIO_BUCKET = 'scanner-audio';
+
+let audioBucketReady = false;
+
+/** Idempotently ensure the private `scanner-audio` Storage bucket exists. */
+export async function ensureScannerAudioBucket(supabase: SupabaseClient): Promise<boolean> {
+  if (audioBucketReady) return true;
+  try {
+    const { data, error } = await supabase.storage.getBucket(SCANNER_AUDIO_BUCKET);
+    if (!error && data) {
+      audioBucketReady = true;
+      return true;
+    }
+    const created = await supabase.storage.createBucket(SCANNER_AUDIO_BUCKET, {
+      public: false,
+      fileSizeLimit: 5 * 1024 * 1024,
+      allowedMimeTypes: ['audio/mpeg', 'audio/wav', 'audio/mp4'],
+    });
+    if (!created.error || /already exists/i.test(created.error.message)) {
+      audioBucketReady = true;
+      return true;
+    }
+    console.warn('[scanner] could not create audio bucket:', created.error.message);
+  } catch (err) {
+    console.warn('[scanner] bucket check failed:', err instanceof Error ? err.message : err);
+  }
+  return false;
+}
+
+async function uploadScannerAudio(
+  supabase: SupabaseClient,
+  reportId: string,
+  audioBuffer: Buffer,
+  contentType: 'audio/mpeg' | 'audio/wav' = 'audio/mpeg',
+  nowMs = Date.now(),
+): Promise<string | null> {
+  if (!audioBuffer.length || audioBuffer.length > 5 * 1024 * 1024) return null;
+  if (!supabase.storage) return null;
+  const ready = await ensureScannerAudioBucket(supabase);
+  if (!ready) return null;
+  const ext = contentType === 'audio/wav' ? 'wav' : 'mp3';
+  const path = `${reportId}/${nowMs}.${ext}`;
+  const { error } = await supabase.storage.from(SCANNER_AUDIO_BUCKET).upload(path, audioBuffer, {
+    contentType,
+    upsert: false,
+    cacheControl: '3600',
+  });
+  if (error) {
+    console.warn('[scanner] audio upload failed:', error.message);
+    return null;
+  }
+  return path;
+}
 
 export interface ScannerInput {
   transcript: string;
@@ -38,6 +91,10 @@ export interface ScannerInput {
   feedId?: string;
   receivedAt?: string | number;
   dryRun?: boolean;
+  /** Captured radio clip for this dispatch (uploaded to private `scanner-audio` bucket if logged). */
+  audioBuffer?: Buffer;
+  audioContentType?: 'audio/mpeg' | 'audio/wav';
+  audioDurationSeconds?: number;
 }
 
 export interface ParsedScannerIncident {
@@ -74,6 +131,7 @@ export type IngestOutcome =
   | {
       action: 'created' | 'updated' | 'dry_run';
       reportId?: string;
+      audioPath?: string | null;
       lat: number;
       lng: number;
       address: string;
@@ -366,6 +424,9 @@ export async function ingestScannerTransmission(
     if (Object.keys(patch).length) {
       await supabase.from('reports').update(patch).eq('id', dup.id);
     }
+    const audioPath = input.audioBuffer
+      ? await uploadScannerAudio(supabase, dup.id, input.audioBuffer, input.audioContentType ?? 'audio/mpeg', nowMs)
+      : null;
     await supabase.from('report_updates').insert({
       report_id: dup.id,
       author_id: null,
@@ -375,16 +436,20 @@ export async function ingestScannerTransmission(
       body: `Scanner follow-up: ${parsed.description}`,
       internal: false,
       meta: {
+        source: 'scanner',
         channel: channelLabel,
         unit: parsed.unit || undefined,
         call_code: parsed.call_code || undefined,
         confidence: parsed.confidence,
         transcript,
+        audio_path: audioPath || undefined,
+        audio_duration_seconds: input.audioDurationSeconds || undefined,
       },
     });
     return {
       action: 'updated',
       reportId: dup.id,
+      audioPath,
       lat: dup.lat,
       lng: dup.lng,
       address: dup.address || place.address,
@@ -448,6 +513,9 @@ export async function ingestScannerTransmission(
   }
 
   const reportId = inserted.data.id as string;
+  const audioPath = input.audioBuffer
+    ? await uploadScannerAudio(supabase, reportId, input.audioBuffer, input.audioContentType ?? 'audio/mpeg', nowMs)
+    : null;
   await supabase.from('report_updates').insert({
     report_id: reportId,
     author_id: null,
@@ -464,12 +532,16 @@ export async function ingestScannerTransmission(
       call_code: parsed.call_code || undefined,
       confidence: parsed.confidence,
       matched_by: place.matched,
+      transcript,
+      audio_path: audioPath || undefined,
+      audio_duration_seconds: input.audioDurationSeconds || undefined,
     },
   });
 
   return {
     action: 'created',
     reportId,
+    audioPath,
     lat: place.lat,
     lng: place.lng,
     address: place.address,

@@ -26,7 +26,7 @@ import { useToast } from '../../context/ToastContext';
 import { incidentReadout } from '../../lib/announce';
 import { categoryMeta, PRIORITIES, PRIORITY_LIST, RESOLUTIONS, STATUSES, isOpen } from '../../lib/taxonomy';
 import { cn, dayTime, generateId, shortAddress, timeAgo } from '../../lib/format';
-import { subjectLine, vehicleLine } from '../../lib/incidentRows';
+import { isScannerReport, subjectLine, vehicleLine } from '../../lib/incidentRows';
 import { Button, IconButton } from '../ui/Button';
 import { Banner } from '../ui/Feedback';
 import { Dialog } from '../ui/Overlay';
@@ -35,6 +35,7 @@ import ListenButton from '../voice/ListenButton';
 import { CategoryIcon, FlagTags, KindTag, PriorityBadge, StatusPill } from './Badges';
 import { SubjectDetails, VehicleDetails } from './Descriptions';
 import PhotoGallery from './PhotoGallery';
+import ScannerAudioClips from './ScannerAudioClips';
 import Timeline from './Timeline';
 
 export type DetailMode = 'officer' | 'reporter' | 'community';
@@ -60,7 +61,7 @@ function Section({ title, children, action }: { title: string; children: React.R
 
 export default function IncidentDetail({ incident: i, mode, now, onClose }: IncidentDetailProps) {
   const { updates, loadUpdates, setStatus, setPriority, assign, addNote, markSeen, caps } = useIncidents();
-  const { userId } = useAuth();
+  const { userId, isDemo } = useAuth();
   const { push } = useToast();
   const officer = mode === 'officer';
   const list = updates[i.id] ?? [];
@@ -306,9 +307,11 @@ export default function IncidentDetail({ incident: i, mode, now, onClose }: Inci
           </Section>
         )}
 
+        {isScannerReport(i) && !isDemo && <ScannerAudioClips incident={i} isDemo={isDemo} />}
+
         {i.transcript && (officer || mode === 'reporter') && (
           <Section
-            title={i.source === 'scanner' ? 'Scanner radio transcript' : 'Interview transcript'}
+            title={isScannerReport(i) ? 'Scanner radio transcript' : 'Interview transcript'}
             action={
               <button type="button" onClick={() => setShowTranscript((s) => !s)} className="inline-flex items-center gap-1 text-[12px] font-semibold text-muted hover:text-ink">
                 {showTranscript ? 'Hide' : 'Show'} <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', showTranscript && 'rotate-180')} />
@@ -319,7 +322,7 @@ export default function IncidentDetail({ incident: i, mode, now, onClose }: Inci
               <p className="whitespace-pre-line rounded-xl bg-surface-2 p-3 text-[13px] leading-relaxed text-ink-2">{i.transcript}</p>
             ) : (
               <p className="text-[13px] text-subtle">
-                {i.source === 'scanner'
+                {isScannerReport(i)
                   ? 'The transcribed police scanner dispatch.'
                   : 'The caller’s words from the voice interview.'}
               </p>

@@ -31,7 +31,7 @@
  */
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, type ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { ingestScannerTransmission, upsertScannerStatus, type IngestOutcome, type ScannerHeartbeat } from '../api/_lib/scanner.js';
@@ -126,22 +126,50 @@ export function frameRms(frame: Buffer): number {
   return Math.sqrt(sumSq / samples);
 }
 
+/** Encode 16 kHz mono s16le PCM to compact MP3 (48 kbps) in memory for incident clip storage. */
+async function pcm16ToMp3(pcm: Buffer): Promise<{ buffer: Buffer; contentType: 'audio/mpeg' | 'audio/wav' }> {
+  return new Promise((resolveClip) => {
+    const child = spawn(
+      'ffmpeg',
+      ['-hide_banner', '-loglevel', 'error', '-f', 's16le', '-ar', String(SAMPLE_RATE), '-ac', '1', '-i', 'pipe:0', '-b:a', '48k', '-f', 'mp3', 'pipe:1'],
+      { stdio: ['pipe', 'pipe', 'ignore'] },
+    );
+    const chunks: Buffer[] = [];
+    child.stdout.on('data', (c: Buffer) => chunks.push(c));
+    child.on('error', () => resolveClip({ buffer: pcm16ToWav(pcm), contentType: 'audio/wav' }));
+    child.on('close', (code) => {
+      if (code === 0 && chunks.length) {
+        resolveClip({ buffer: Buffer.concat(chunks), contentType: 'audio/mpeg' });
+      } else {
+        resolveClip({ buffer: pcm16ToWav(pcm), contentType: 'audio/wav' });
+      }
+    });
+    child.stdin.end(pcm);
+  });
+}
+
 // ── Stream URL resolution ────────────────────────────────────────────────────
-function resolveStreamConfig(): { url: string; headers?: string } {
+interface StreamConfig {
+  url: string;
+  headers?: string;
+  authHeader?: string;
+}
+
+function resolveStreamConfig(): StreamConfig {
   const explicit = (process.env.SCANNER_STREAM_URL || '').trim();
   const user = (process.env.BROADCASTIFY_USERNAME || '').trim();
   const pass = (process.env.BROADCASTIFY_PASSWORD || '').trim();
+  const authHeader = user && pass ? `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}` : undefined;
 
   if (explicit) {
-    const headers =
-      user && pass ? `Authorization: Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}\r\n` : undefined;
-    return { url: explicit, headers };
+    return { url: explicit, headers: authHeader ? `Authorization: ${authHeader}\r\n` : undefined, authHeader };
   }
 
-  if (user && pass) {
+  if (authHeader) {
     return {
       url: `https://audio.broadcastify.com/${FEED_ID}.mp3`,
-      headers: `Authorization: Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}\r\n`,
+      headers: `Authorization: ${authHeader}\r\n`,
+      authHeader,
     };
   }
 
@@ -199,6 +227,9 @@ async function sendIngest(payload: {
   feedId: string;
   receivedAt: string;
   dryRun: boolean;
+  audioBuffer?: Buffer;
+  audioContentType?: 'audio/mpeg' | 'audio/wav';
+  audioDurationSeconds?: number;
 }): Promise<IngestOutcome> {
   if (INGEST_URL) {
     if (!INGEST_SECRET) throw new Error('SCANNER_INGEST_URL is set, but SCANNER_INGEST_SECRET / CRON_SECRET is missing');
@@ -208,7 +239,17 @@ async function sendIngest(payload: {
         Authorization: `Bearer ${INGEST_SECRET}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        transcript: payload.transcript,
+        context: payload.context,
+        channel: payload.channel,
+        feedId: payload.feedId,
+        receivedAt: payload.receivedAt,
+        dryRun: payload.dryRun,
+        audioBase64: payload.audioBuffer ? payload.audioBuffer.toString('base64') : undefined,
+        audioContentType: payload.audioContentType,
+        audioDurationSeconds: payload.audioDurationSeconds,
+      }),
       signal: AbortSignal.timeout(28_000),
     });
     const data = (await resp.json().catch(() => ({}))) as IngestOutcome & { error?: string };
@@ -264,7 +305,10 @@ function currentContextLines(now = Date.now()): string[] {
   return recentContext.slice(-6).map((c) => c.text);
 }
 
-async function handleTranscript(transcript: string): Promise<IngestOutcome> {
+async function handleTranscript(
+  transcript: string,
+  audio?: { buffer: Buffer; contentType: 'audio/mpeg' | 'audio/wav'; durationSeconds: number },
+): Promise<IngestOutcome> {
   const nowIso = new Date().toISOString();
   const context = currentContextLines();
   recentContext.push({ at: Date.now(), text: transcript });
@@ -279,6 +323,9 @@ async function handleTranscript(transcript: string): Promise<IngestOutcome> {
     feedId: FEED_ID,
     receivedAt: nowIso,
     dryRun: DRY_RUN,
+    audioBuffer: audio?.buffer,
+    audioContentType: audio?.contentType,
+    audioDurationSeconds: audio?.durationSeconds,
   });
 
   if (outcome.action === 'created' || outcome.action === 'updated') {
@@ -287,7 +334,7 @@ async function handleTranscript(transcript: string): Promise<IngestOutcome> {
     console.log(
       `[scanner-worker] ${outcome.action.toUpperCase()} DMC incident (${outcome.reportId ?? 'n/a'}): ` +
         `[${outcome.parsed.category} P${outcome.parsed.priority}] ${outcome.parsed.title} @ ${outcome.address} ` +
-        `(${outcome.lat.toFixed(5)}, ${outcome.lng.toFixed(5)} via ${outcome.matchedBy})`,
+        `(${outcome.lat.toFixed(5)}, ${outcome.lng.toFixed(5)} via ${outcome.matchedBy}${outcome.audioPath ? `, clip=${outcome.audioPath}` : ''})`,
     );
   } else if (outcome.action === 'dry_run') {
     console.log(
@@ -315,7 +362,9 @@ async function drainQueue(): Promise<void> {
         const wav = pcm16ToWav(pcm);
         const transcript = await transcribeWav(wav);
         if (!transcript) continue;
-        await handleTranscript(transcript);
+        const durationSeconds = Math.max(1, Math.round((pcm.length / (SAMPLE_RATE * BYTES_PER_SAMPLE)) * 10) / 10);
+        const encoded = await pcm16ToMp3(pcm);
+        await handleTranscript(transcript, { ...encoded, durationSeconds });
         metrics.lastError = null;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -335,6 +384,89 @@ function enqueueSegment(pcm: Buffer) {
   void drainQueue();
 }
 
+// ── Shared live MP3 stream proxy (/stream) for inline dashboard playback ────
+const MAX_STREAM_LISTENERS = 100;
+const streamClients = new Set<ServerResponse>();
+let relayAbort: AbortController | null = null;
+let relayIdleTimer: ReturnType<typeof setTimeout> | null = null;
+let relayRunning = false;
+
+function stopStreamRelay() {
+  if (relayIdleTimer) {
+    clearTimeout(relayIdleTimer);
+    relayIdleTimer = null;
+  }
+  relayAbort?.abort();
+  relayAbort = null;
+  relayRunning = false;
+}
+
+function scheduleRelayIdleStop() {
+  if (streamClients.size > 0 || relayIdleTimer) return;
+  relayIdleTimer = setTimeout(() => {
+    relayIdleTimer = null;
+    if (streamClients.size === 0) stopStreamRelay();
+  }, 15_000);
+}
+
+async function ensureStreamRelay() {
+  if (relayIdleTimer) {
+    clearTimeout(relayIdleTimer);
+    relayIdleTimer = null;
+  }
+  if (relayRunning) return;
+  let cfg: StreamConfig;
+  try {
+    cfg = resolveStreamConfig();
+  } catch {
+    return;
+  }
+  if (!/^https?:\/\//i.test(cfg.url)) return;
+
+  relayRunning = true;
+  let backoff = 1_500;
+  while (relayRunning && streamClients.size > 0 && !stopping) {
+    const ctrl = new AbortController();
+    relayAbort = ctrl;
+    try {
+      const headers: Record<string, string> = { 'User-Agent': '901safety.com-scanner-relay/1.0' };
+      if (cfg.authHeader) headers.Authorization = cfg.authHeader;
+      const resp = await fetch(cfg.url, { headers, redirect: 'follow', signal: ctrl.signal });
+      if (!resp.ok || !resp.body) throw new Error(`Upstream HTTP ${resp.status}`);
+      backoff = 1_500;
+      const reader = resp.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done || !relayRunning || streamClients.size === 0) break;
+        if (value && value.length) {
+          const buf = Buffer.from(value);
+          for (const client of streamClients) {
+            if (client.writableEnded || client.destroyed) {
+              streamClients.delete(client);
+              continue;
+            }
+            // Drop frame for sluggish clients rather than buffering unbounded RAM.
+            if (client.writableLength < 256_000) {
+              client.write(buf);
+            }
+          }
+        }
+      }
+      await reader.cancel().catch(() => {});
+    } catch (err) {
+      if (!ctrl.signal.aborted) {
+        console.warn('[scanner-worker] stream relay reconnect:', err instanceof Error ? err.message : err);
+      }
+    } finally {
+      if (relayAbort === ctrl) relayAbort = null;
+    }
+    if (!relayRunning || streamClients.size === 0 || stopping) break;
+    await new Promise((r) => setTimeout(r, backoff));
+    backoff = Math.min(backoff * 2, 15_000);
+  }
+  relayRunning = false;
+}
+
 // ── Continuous ffmpeg stream loop with VAD ───────────────────────────────────
 let stopping = false;
 let activeChild: ReturnType<typeof spawn> | null = null;
@@ -343,8 +475,10 @@ function startHealthServer() {
   const port = Number(process.env.PORT || process.env.SCANNER_HEALTH_PORT);
   if (!port || !Number.isFinite(port)) return;
   const server = createServer((req, res) => {
-    if (req.url === '/health') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
+    const urlPath = (req.url || '/').split('?')[0];
+
+    if (urlPath === '/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
       res.end(
         JSON.stringify({
           ok: metrics.status === 'listening',
@@ -352,15 +486,70 @@ function startHealthServer() {
           feedLabel: CHANNEL_LABEL,
           uptimeSec: Math.round((Date.now() - startedAt) / 1000),
           queueDepth: segmentQueue.length,
+          listeners: streamClients.size,
           ...metrics,
         }),
       );
       return;
     }
+
+    if (urlPath === '/stream') {
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+          'Access-Control-Max-Age': '86400',
+        });
+        res.end();
+        return;
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405);
+        res.end();
+        return;
+      }
+      if (streamClients.size >= MAX_STREAM_LISTENERS) {
+        res.writeHead(503, { 'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*' });
+        res.end('Scanner stream at listener capacity');
+        return;
+      }
+      try {
+        resolveStreamConfig();
+      } catch {
+        res.writeHead(503, { 'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*' });
+        res.end('Scanner stream is not configured');
+        return;
+      }
+
+      res.writeHead(200, {
+        'Content-Type': 'audio/mpeg',
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+        Pragma: 'no-cache',
+        'Access-Control-Allow-Origin': '*',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
+
+      streamClients.add(res);
+      void ensureStreamRelay();
+
+      const cleanup = () => {
+        streamClients.delete(res);
+        scheduleRelayIdleStop();
+      };
+      req.on('close', cleanup);
+      res.on('close', cleanup);
+      res.on('error', cleanup);
+      return;
+    }
+
     res.writeHead(404);
     res.end();
   });
-  server.listen(port, '0.0.0.0', () => console.log(`[scanner-worker] health server listening on 0.0.0.0:${port}/health`));
+  server.listen(port, '0.0.0.0', () => console.log(`[scanner-worker] HTTP server listening on 0.0.0.0:${port} (/health, /stream)`));
 }
 
 async function runStreamLoop(): Promise<void> {
@@ -527,6 +716,7 @@ async function runStreamLoop(): Promise<void> {
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, () => {
     stopping = true;
+    stopStreamRelay();
     activeChild?.kill('SIGTERM');
   });
 }

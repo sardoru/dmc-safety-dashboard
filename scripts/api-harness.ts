@@ -2618,7 +2618,13 @@ async function voiceToolAndAutoIngestChecks() {
     r.data,
   );
 
-  // 6. Migration 0010 checks
+  // 6. /api/scanner/audio guards
+  r = await run('api/scanner/audio.ts', 'GET', null, undefined, { reportId: '11111111-1111-1111-1111-111111111111' });
+  check('GET /api/scanner/audio unauthenticated → 401', r.statusCode === 401, r.data);
+  r = await run('api/scanner/audio.ts', 'GET', 'tok-off', undefined, { reportId: 'not-a-uuid' });
+  check('GET /api/scanner/audio invalid reportId → 400', r.statusCode === 400, r.data);
+
+  // 7. Migration 0010 checks
   const mig0010 = readFileSync(new URL('../supabase/migrations/0010_scanner_reports.sql', import.meta.url), 'utf8');
   check(
     '0010_scanner_reports.sql widens reports_source_check & reports_kind_check and adds scanner_worker_status',
