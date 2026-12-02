@@ -2705,7 +2705,40 @@ async function voiceToolAndAutoIngestChecks() {
   r = await run('api/reports/followup.ts', 'POST', 'tok-biz', { reportId: '11111111-1111-1111-1111-111111111111' });
   check('POST /api/reports/followup empty payload → 400', r.statusCode === 400, r.data);
 
-  // 8. Migration 0010 checks
+  // 8. Incident accuracy / wrong-map flagging helpers & /api/reports/flag guards
+  const flagLib = await import('../api/_lib/accuracyFlag.js');
+  const taggedMap = flagLib.applyAccuracyFlagToLocationNote('Near lobby door', 'wrong_map', 'Actually at 120 S Main St');
+  check(
+    'applyAccuracyFlagToLocationNote prefixes Wrong Map and records correction note',
+    taggedMap === '[Flagged: Wrong Map] · Actually at 120 S Main St' &&
+      flagLib.extractAccuracyFlag(taggedMap)?.reason === 'wrong_map' &&
+      flagLib.stripAccuracyFlag(taggedMap) === 'Actually at 120 S Main St',
+    taggedMap,
+  );
+  const retagged = flagLib.applyAccuracyFlagToLocationNote(taggedMap, 'conflicting_info');
+  check(
+    're-flagging replaces prior flag tag cleanly while keeping existing location note',
+    retagged === '[Flagged: Conflicting Information] · Actually at 120 S Main St' &&
+      flagLib.extractAccuracyFlag(retagged)?.reason === 'conflicting_info',
+    retagged,
+  );
+  const cleared = flagLib.removeAccuracyFlagFromLocationNote(retagged);
+  check(
+    'removeAccuracyFlagFromLocationNote strips flag tag and preserves clean note',
+    cleared === 'Actually at 120 S Main St' && flagLib.extractAccuracyFlag(cleared) === null,
+    cleared,
+  );
+
+  r = await run('api/reports/flag.ts', 'POST', null, { reportId: '11111111-1111-1111-1111-111111111111', reason: 'wrong_map' });
+  check('POST /api/reports/flag unauthenticated → 401', r.statusCode === 401, r.data);
+  r = await run('api/reports/flag.ts', 'POST', 'tok-biz', { reportId: 'bad-id', reason: 'wrong_map' });
+  check('POST /api/reports/flag invalid reportId → 400', r.statusCode === 400, r.data);
+  r = await run('api/reports/flag.ts', 'POST', 'tok-biz', { reportId: '11111111-1111-1111-1111-111111111111', reason: 'invalid_reason' });
+  check('POST /api/reports/flag invalid reason → 400', r.statusCode === 400, r.data);
+  r = await run('api/reports/flag.ts', 'POST', 'tok-biz', { reportId: '11111111-1111-1111-1111-111111111111', clear: true });
+  check('POST /api/reports/flag clear=true as business → 403', r.statusCode === 403, r.data);
+
+  // 9. Migration 0010 checks
   const mig0010 = readFileSync(new URL('../supabase/migrations/0010_scanner_reports.sql', import.meta.url), 'utf8');
   check(
     '0010_scanner_reports.sql widens reports_source_check & reports_kind_check and adds scanner_worker_status',

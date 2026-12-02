@@ -26,16 +26,21 @@ const BOLO_SVG = renderSvg(Binoculars, 15);
 
 const cache = new Map<string, L.DivIcon>();
 
-export function incidentIcon(category: CategoryKey, i: Pick<Incident, 'priority' | 'status'>, selected: boolean): L.DivIcon {
+export function incidentIcon(
+  category: CategoryKey,
+  i: Pick<Incident, 'priority' | 'status'>,
+  selected: boolean,
+  flagged = false,
+): L.DivIcon {
   const open = i.status === 'active' || i.status === 'acknowledged' || i.status === 'responding';
-  const pulse = i.status === 'active' && i.priority <= 2;
-  const key = `${category}|${i.priority}|${open ? 1 : 0}|${pulse ? 1 : 0}|${selected ? 1 : 0}`;
+  const pulse = !flagged && i.status === 'active' && i.priority <= 2;
+  const key = `${category}|${i.priority}|${open ? 1 : 0}|${pulse ? 1 : 0}|${selected ? 1 : 0}|${flagged ? 1 : 0}`;
   const hit = cache.get(key);
   if (hit) return hit;
   const color = PRIORITIES[i.priority].hex;
   const icon = L.divIcon({
     className: 'leaflet-div-icon',
-    html: `<div class="dt-pin${open ? '' : ' is-closed'}${selected ? ' is-selected' : ''}">${
+    html: `<div class="dt-pin${open ? '' : ' is-closed'}${flagged ? ' is-flagged' : ''}${selected ? ' is-selected' : ''}">${
       pulse ? `<span class="dt-pin-ring" style="background:${color}55"></span>` : ''
     }<div class="dt-pin-body" style="background:${color}"><span>${GLYPHS[category] ?? ''}</span></div></div>`,
     iconSize: [34, 42],

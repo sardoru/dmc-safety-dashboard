@@ -35,6 +35,12 @@ import { DMC_OUT_OF_BOUNDS_MESSAGE, isWithinDmcBounds } from '../constants/dmcBo
 import { applyFeedChange, mergeFeeds, sortIncidents, type FeedChange } from '../lib/feed';
 import { generateId, incidentRef } from '../lib/format';
 import { photosToDataUrls, uploadReportPhotos } from '../lib/media';
+import {
+  ACCURACY_FLAGS,
+  applyAccuracyFlagToLocationNote,
+  removeAccuracyFlagFromLocationNote,
+  type AccuracyFlagReason,
+} from '../lib/accuracyFlag';
 import { categoryMeta, PRIORITIES, STATUSES } from '../lib/taxonomy';
 import { buildDemoData, demoIncomingIncident } from '../data/demo';
 import { bumpNow } from '../hooks/useNow';
@@ -58,6 +64,8 @@ interface IncidentContextType {
   assign: (id: string, toMe: boolean) => Promise<void>;
   addNote: (id: string, body: string, internal: boolean) => Promise<void>;
   addFollowUp: (id: string, input: FollowUpInput) => Promise<void>;
+  flagIncident: (id: string, reason: AccuracyFlagReason, note?: string) => Promise<void>;
+  clearIncidentFlag: (id: string) => Promise<void>;
   markSeen: (id: string) => Promise<void>;
   subscribe: (fn: (ev: IncidentEvent) => void) => () => void;
   /** Demo mode: inject a canned incoming report (exercises alerts end to end). */
@@ -736,6 +744,115 @@ export function IncidentProvider({ children }: { children: ReactNode }) {
     [demo, patchLocal, emit, appendUpdate],
   );
 
+  const flagIncident = useCallback(
+    async (id: string, reason: AccuracyFlagReason, note?: string) => {
+      const me = meRef.current;
+      const current = incidentsRef.current.find((i) => i.id === id);
+      const info = ACCURACY_FLAGS[reason];
+      const trimmedNote = note?.trim() || undefined;
+
+      if (demo) {
+        if (!current) return;
+        const prevPriority = current.priority;
+        const nextLocationNote = applyAccuracyFlagToLocationNote(current.locationNote, reason, trimmedNote);
+        const { next, previous } = patchLocal(id, {
+          priority: 4,
+          happeningNow: false,
+          locationNote: nextLocationNote,
+        });
+        if (next) emit({ type: 'updated', incident: next, previous });
+        const summary =
+          prevPriority < 4
+            ? `Flagged as ${info.label} — priority lowered from P${prevPriority} to P4 (Low)`
+            : `Flagged as ${info.label} — kept at P4 (Low) on map`;
+        appendUpdate({
+          id: generateId(),
+          incidentId: id,
+          authorId: me.userId ?? undefined,
+          authorName: me.displayName,
+          authorRole: me.role ?? undefined,
+          kind: 'priority',
+          body: trimmedNote ? `${summary}. ${trimmedNote}` : summary,
+          internal: false,
+          createdAt: Date.now(),
+          meta: {
+            accuracy_flag: reason,
+            accuracy_flag_label: info.label,
+            previous_priority: prevPriority,
+            new_priority: 4,
+            ...(trimmedNote ? { note: trimmedNote } : {}),
+          },
+        });
+        return;
+      }
+
+      const res = await apiFetch<{
+        update?: UpdateRow | null;
+        priority?: Priority;
+        happeningNow?: boolean;
+        locationNote?: string | null;
+      }>('/api/reports/flag', {
+        method: 'POST',
+        body: JSON.stringify({
+          reportId: id,
+          reason,
+          note: trimmedNote,
+        }),
+      });
+
+      if (res.update) appendUpdate(rowToUpdate(res.update));
+      const { next, previous } = patchLocal(id, {
+        priority: res.priority ?? 4,
+        happeningNow: res.happeningNow ?? false,
+        locationNote: res.locationNote ?? applyAccuracyFlagToLocationNote(current?.locationNote, reason, trimmedNote),
+      });
+      if (next) emit({ type: 'updated', incident: next, previous });
+    },
+    [demo, patchLocal, emit, appendUpdate],
+  );
+
+  const clearIncidentFlag = useCallback(
+    async (id: string) => {
+      const me = meRef.current;
+      const current = incidentsRef.current.find((i) => i.id === id);
+
+      if (demo) {
+        if (!current) return;
+        const nextLocationNote = removeAccuracyFlagFromLocationNote(current.locationNote);
+        const { next, previous } = patchLocal(id, { locationNote: nextLocationNote });
+        if (next) emit({ type: 'updated', incident: next, previous });
+        appendUpdate({
+          id: generateId(),
+          incidentId: id,
+          authorId: me.userId ?? undefined,
+          authorName: me.displayName,
+          authorRole: me.role ?? undefined,
+          kind: 'priority',
+          body: 'Accuracy flag cleared — verified by Public Safety.',
+          internal: false,
+          createdAt: Date.now(),
+          meta: { accuracy_flag_cleared: true },
+        });
+        return;
+      }
+
+      const res = await apiFetch<{
+        update?: UpdateRow | null;
+        locationNote?: string | null;
+      }>('/api/reports/flag', {
+        method: 'POST',
+        body: JSON.stringify({ reportId: id, clear: true }),
+      });
+
+      if (res.update) appendUpdate(rowToUpdate(res.update));
+      const { next, previous } = patchLocal(id, {
+        locationNote: res.locationNote ?? undefined,
+      });
+      if (next) emit({ type: 'updated', incident: next, previous });
+    },
+    [demo, patchLocal, emit, appendUpdate],
+  );
+
   const markSeen = useCallback(
     async (id: string) => {
       const me = meRef.current;
@@ -803,6 +920,8 @@ export function IncidentProvider({ children }: { children: ReactNode }) {
       assign,
       addNote,
       addFollowUp,
+      flagIncident,
+      clearIncidentFlag,
       markSeen,
       subscribe,
       simulateIncoming: demo ? simulateIncoming : undefined,
@@ -821,6 +940,8 @@ export function IncidentProvider({ children }: { children: ReactNode }) {
       assign,
       addNote,
       addFollowUp,
+      flagIncident,
+      clearIncidentFlag,
       markSeen,
       subscribe,
       demo,

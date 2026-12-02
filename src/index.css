@@ -431,6 +431,11 @@
   opacity: 0.55;
   filter: grayscale(0.4);
 }
+.dt-pin.is-flagged .dt-pin-body {
+  opacity: 0.58;
+  border-style: dashed;
+  filter: grayscale(0.35);
+}
 .dt-pin.is-selected .dt-pin-body {
   border-color: #d4b566;
   box-shadow: 0 0 0 3px rgb(212 181 102 / 0.55);

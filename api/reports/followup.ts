@@ -33,7 +33,7 @@ function sanitizeUpdateMetaForMember(meta: unknown): Record<string, unknown> {
   if (!meta || typeof meta !== 'object') return {};
   const src = meta as Record<string, unknown>;
   const out: Record<string, unknown> = {};
-  for (const key of ['subject', 'subjects', 'vehicle', 'vehicles', 'location_note', 'weapons_seen', 'injuries', 'channel', 'source']) {
+  for (const key of ['subject', 'subjects', 'vehicle', 'vehicles', 'location_note', 'weapons_seen', 'injuries', 'channel', 'source', 'accuracy_flag', 'accuracy_flag_label', 'accuracy_flag_cleared']) {
     if (src[key] !== undefined) out[key] = src[key];
   }
   return out;

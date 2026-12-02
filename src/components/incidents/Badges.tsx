@@ -1,5 +1,6 @@
-import { Radio, RadioTower, Mic, FileText, Zap } from 'lucide-react';
+import { Flag, Radio, RadioTower, Mic, FileText, Zap } from 'lucide-react';
 import type { CategoryKey, Incident, IncidentStatus, Priority } from '../../types';
+import { extractAccuracyFlag } from '../../lib/accuracyFlag';
 import { categoryMeta, PRIORITIES, STATUSES } from '../../lib/taxonomy';
 import { cn } from '../../lib/format';
 
@@ -87,7 +88,13 @@ export function KindTag({ kind, source }: { kind: Incident['kind']; source: Inci
 }
 
 export function FlagTags({ incident, className }: { incident: Incident; className?: string }) {
+  const accuracyFlag = extractAccuracyFlag(incident.locationNote);
   const flags = [
+    accuracyFlag && {
+      label: accuracyFlag.label,
+      icon: true,
+      cls: 'bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-600/30 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-400/30',
+    },
     (incident.source === 'scanner' || incident.kind === 'scanner') && {
       label: 'Police scanner',
       cls: 'bg-navy-50 text-navy-700 ring-1 ring-inset ring-navy-600/20 dark:bg-navy-500/20 dark:text-gold-300',
@@ -96,12 +103,13 @@ export function FlagTags({ incident, className }: { incident: Incident; classNam
     incident.weaponsSeen && { label: 'Weapon', cls: 'bg-red-50 text-red-700 ring-1 ring-inset ring-red-600/20 dark:bg-red-500/10 dark:text-red-300' },
     incident.injuries && { label: 'Injuries', cls: 'bg-red-50 text-red-700 ring-1 ring-inset ring-red-600/20 dark:bg-red-500/10 dark:text-red-300' },
     incident.visibility === 'officers' && { label: 'Officers only', cls: 'bg-surface-3 text-ink-2' },
-  ].filter(Boolean) as { label: string; cls: string }[];
+  ].filter(Boolean) as { label: string; cls: string; icon?: boolean }[];
   if (!flags.length) return null;
   return (
     <span className={cn('inline-flex flex-wrap gap-1', className)}>
       {flags.map((f) => (
-        <span key={f.label} className={cn('inline-flex h-5 items-center rounded-md px-1.5 text-[11px] font-semibold', f.cls)}>
+        <span key={f.label} className={cn('inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-[11px] font-semibold', f.cls)}>
+          {f.icon && <Flag className="h-3 w-3" aria-hidden />}
           {f.label}
         </span>
       ))}

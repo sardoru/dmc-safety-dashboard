@@ -6,6 +6,7 @@ import type { Bolo, Business, Incident } from '../../types';
 import { useTheme } from '../../context/ThemeContext';
 import { useMpdIncidents } from '../../hooks/useMpdIncidents';
 import { dmcPolygonPathOptions } from '../../constants/dmcBounds';
+import { extractAccuracyFlag } from '../../lib/accuracyFlag';
 import { DOWNTOWN_CENTER, DOWNTOWN_CORE, jitter } from '../../lib/geo';
 import { PRIORITIES, categoryMeta } from '../../lib/taxonomy';
 import { cn, shortAddress } from '../../lib/format';
@@ -97,13 +98,15 @@ export default function IncidentMap({
     ...(mpdOffered ? ([['mpd', 'MPD reports · 7 days', Diamond]] as [keyof Layers, string, LucideIcon][]) : []),
   ];
 
-  // Draw closed incidents first so open ones sit on top.
+  // Draw closed and accuracy-flagged incidents first so verified open ones sit on top.
   const ordered = useMemo(
     () =>
       [...incidents].sort((a, b) => {
         const ao = a.status === 'resolved' || a.status === 'dismissed' ? 0 : 1;
         const bo = b.status === 'resolved' || b.status === 'dismissed' ? 0 : 1;
-        return ao - bo || b.priority - a.priority;
+        const af = extractAccuracyFlag(a.locationNote) ? 0 : 1;
+        const bf = extractAccuracyFlag(b.locationNote) ? 0 : 1;
+        return ao - bo || af - bf || b.priority - a.priority;
       }),
     [incidents],
   );
@@ -166,13 +169,22 @@ export default function IncidentMap({
 
         {ordered.map((i) => {
           const selected = i.id === selectedId;
+          const accuracyFlag = extractAccuracyFlag(i.locationNote);
           const pos = jitter(i.lat, i.lng, i.id);
           return (
             <Marker
               key={i.id}
               position={pos}
-              icon={incidentIcon(i.category, i, selected)}
-              zIndexOffset={selected ? 1000 : i.status === 'active' ? 500 - i.priority * 10 : 0}
+              icon={incidentIcon(i.category, i, selected, Boolean(accuracyFlag))}
+              zIndexOffset={
+                selected
+                  ? 1000
+                  : accuracyFlag
+                    ? -50
+                    : i.status === 'active'
+                      ? 500 - i.priority * 10
+                      : 0
+              }
               eventHandlers={onSelect ? { click: () => onSelect(i.id) } : undefined}
               keyboard
               title={`${PRIORITIES[i.priority].short} ${categoryMeta(i.category).short}: ${i.title}`}
@@ -184,6 +196,11 @@ export default function IncidentMap({
                   </p>
                   <p className="text-[12px] leading-snug">{i.title}</p>
                   <p className="text-[11px] opacity-70">{shortAddress(i.address)}</p>
+                  {accuracyFlag && (
+                    <p className="mt-0.5 text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                      Flagged: {accuracyFlag.label}
+                    </p>
+                  )}
                 </div>
               </Tooltip>
             </Marker>

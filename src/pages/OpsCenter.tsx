@@ -9,6 +9,7 @@ import { useNow } from '../hooks/useNow';
 import { useIsDesktop } from '../hooks/useMediaQuery';
 import { useBusinesses } from '../hooks/useBusinesses';
 import type { CategoryKey, Incident, Priority } from '../types';
+import { extractAccuracyFlag } from '../lib/accuracyFlag';
 import { CATEGORIES, PRIORITIES, PRIORITY_LIST, isOpen } from '../lib/taxonomy';
 import { cn, durationShort, median, shortAddress } from '../lib/format';
 import IncidentMap, { type MapFocus } from '../components/map/IncidentMap';
@@ -111,7 +112,8 @@ export default function OpsCenter() {
     });
     if (view === 'open' || view === 'mine') {
       const rank = (i: Incident) => (i.status === 'active' ? 0 : i.status === 'responding' ? 1 : 2);
-      return list.sort((a, b) => a.priority - b.priority || rank(a) - rank(b) || b.createdAt - a.createdAt);
+      const flagged = (i: Incident) => (extractAccuracyFlag(i.locationNote) ? 1 : 0);
+      return list.sort((a, b) => flagged(a) - flagged(b) || a.priority - b.priority || rank(a) - rank(b) || b.createdAt - a.createdAt);
     }
     return list.sort((a, b) => b.createdAt - a.createdAt);
   }, [incidents, view, priorities, category, query, userId]);
