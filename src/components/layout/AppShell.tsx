@@ -1,6 +1,6 @@
 import { Suspense, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
-import { ChevronDown, LogOut, Moon, Phone, Sun, FlaskConical } from 'lucide-react';
+import { ChevronDown, CircleHelp, LogOut, Moon, Phone, Sun, FlaskConical } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useIncidents } from '../../context/IncidentContext';
@@ -8,6 +8,8 @@ import { useProfile } from '../../context/ProfileContext';
 import { isOpen } from '../../lib/taxonomy';
 import { cn } from '../../lib/format';
 import Logo, { LogoMark } from '../brand/Logo';
+import WalkthroughGuide from '../help/WalkthroughGuide';
+import { hasSeenWalkthrough, markWalkthroughSeen, walkthroughStorageKey } from '../help/walkthroughData';
 import { Avatar, LiveDot } from '../ui/Misc';
 import { IconButton } from '../ui/Button';
 import { Spinner } from '../ui/Feedback';
@@ -159,7 +161,41 @@ function Sidebar() {
   );
 }
 
-function MobileTopBar() {
+function DesktopTopBar({ onOpenHelp }: { onOpenHelp: () => void }) {
+  const { role, isDemo } = useAuth();
+  const location = useLocation();
+  const activeNav = navFor(role).find((item) => location.pathname.startsWith(item.to));
+  return (
+    <header className="hidden h-11 flex-shrink-0 items-center justify-between gap-3 border-b border-line bg-surface/90 px-5 backdrop-blur-lg lg:flex">
+      <div className="flex min-w-0 items-center gap-2.5 text-[12px]">
+        {!isDemo && (
+          <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-600 dark:text-emerald-400">
+            <LiveDot /> Live
+          </span>
+        )}
+        {activeNav && (
+          <span className="truncate font-medium text-muted">
+            {!isDemo && <span className="mr-2 text-line-strong">·</span>}
+            {activeNav.label}
+          </span>
+        )}
+      </div>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onOpenHelp}
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface-2 px-2.5 text-[12px] font-semibold text-ink transition-colors hover:border-accent hover:bg-accent-soft/50 hover:text-accent-strong"
+          aria-label="Open walkthrough guide"
+        >
+          <CircleHelp className="h-3.5 w-3.5 text-accent-strong" aria-hidden />
+          Help
+        </button>
+      </div>
+    </header>
+  );
+}
+
+function MobileTopBar({ onOpenHelp }: { onOpenHelp: () => void }) {
   const { theme, toggleTheme } = useTheme();
   const { displayName, isDemo } = useAuth();
   return (
@@ -170,10 +206,19 @@ function MobileTopBar() {
       </Link>
       <div className="flex items-center gap-1">
         {!isDemo && (
-          <span className="mr-1 inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+          <span className="mr-1 hidden items-center gap-1.5 text-[11px] font-semibold text-emerald-600 sm:inline-flex dark:text-emerald-400">
             <LiveDot /> Live
           </span>
         )}
+        <button
+          type="button"
+          onClick={onOpenHelp}
+          className="inline-flex h-9 items-center gap-1 rounded-xl border border-line bg-surface-2 px-2.5 text-[12px] font-semibold text-ink transition-colors hover:border-accent hover:text-accent-strong"
+          aria-label="Help"
+        >
+          <CircleHelp className="h-3.5 w-3.5 text-accent-strong" aria-hidden />
+          <span>Help</span>
+        </button>
         <a href="tel:911" className="inline-flex h-9 items-center gap-1 rounded-xl bg-red-600 px-2.5 text-[12px] font-bold text-white" aria-label="Call 911">
           <Phone className="h-3.5 w-3.5" /> 911
         </a>
@@ -248,14 +293,33 @@ function MobileTabs() {
 /** Signed-in layout: sidebar (desktop) / top bar + tabs (mobile) around the routed page. */
 export default function AppShell() {
   const location = useLocation();
+  const { userId, role } = useAuth();
   const fullBleed = location.pathname.startsWith('/ops');
+
+  const walkthroughKey = role ? walkthroughStorageKey(userId, role) : null;
+  const [dismissedKeys, setDismissedKeys] = useState<Record<string, boolean>>({});
+  const [manualOpen, setManualOpen] = useState(false);
+
+  const shouldAutoOpen = Boolean(walkthroughKey && !dismissedKeys[walkthroughKey] && !hasSeenWalkthrough(userId, role));
+  const guideOpen = manualOpen || shouldAutoOpen;
+
+  const openGuide = () => setManualOpen(true);
+  const closeGuide = () => {
+    if (walkthroughKey) {
+      markWalkthroughSeen(userId, role);
+      setDismissedKeys((prev) => ({ ...prev, [walkthroughKey]: true }));
+    }
+    setManualOpen(false);
+  };
+
   return (
     <div className="flex h-dvh flex-col bg-bg">
       <DemoBar />
       <div className="flex min-h-0 flex-1">
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">
-          <MobileTopBar />
+          <DesktopTopBar onOpenHelp={openGuide} />
+          <MobileTopBar onOpenHelp={openGuide} />
           <main
             id="main"
             className={cn(
@@ -272,6 +336,7 @@ export default function AppShell() {
         </div>
       </div>
       <MobileTabs />
+      <WalkthroughGuide open={guideOpen} role={role} onClose={closeGuide} />
     </div>
   );
 }
