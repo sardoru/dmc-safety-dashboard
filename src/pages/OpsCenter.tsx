@@ -6,7 +6,7 @@ import { useVoice } from '../context/VoiceContext';
 import { useAuth } from '../context/AuthContext';
 import { useRadio } from '../context/RadioContext';
 import { useNow } from '../hooks/useNow';
-import { useIsDesktop } from '../hooks/useMediaQuery';
+import { useIsDesktop, useMediaQuery } from '../hooks/useMediaQuery';
 import { useBusinesses } from '../hooks/useBusinesses';
 import type { CategoryKey, Incident, Priority } from '../types';
 import { extractAccuracyFlag } from '../lib/accuracyFlag';
@@ -16,6 +16,7 @@ import IncidentMap, { type MapFocus } from '../components/map/IncidentMap';
 import IncidentCard from '../components/incidents/IncidentCard';
 import IncidentDetail from '../components/incidents/IncidentDetail';
 import ActivityFeed from '../components/incidents/ActivityFeed';
+import SlideRail from '../components/ops/SlideRail';
 import BriefingPlayer from '../components/voice/BriefingPlayer';
 import PoliceScanner from '../components/PoliceScanner';
 import { Button } from '../components/ui/Button';
@@ -25,6 +26,34 @@ import { Sheet } from '../components/ui/Overlay';
 import ErrorBoundary from '../components/ErrorBoundary';
 
 type View = 'open' | 'all' | 'mine' | 'closed';
+
+const OPS_PANELS_STORAGE_KEY = 'dt-ops-panels-v1';
+const RIGHT_PANEL_WIDTH = 340;
+
+function readInitialPanelState(): { left: boolean; right: boolean } {
+  const defaultRight = typeof window !== 'undefined' ? window.innerWidth >= 1536 : false;
+  try {
+    const raw = localStorage.getItem(OPS_PANELS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { left?: unknown; right?: unknown };
+      return {
+        left: typeof parsed.left === 'boolean' ? parsed.left : true,
+        right: typeof parsed.right === 'boolean' ? parsed.right : defaultRight,
+      };
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+  return { left: true, right: defaultRight };
+}
+
+function savePanelState(left: boolean, right: boolean): void {
+  try {
+    localStorage.setItem(OPS_PANELS_STORAGE_KEY, JSON.stringify({ left, right }));
+  } catch {
+    /* ignore storage errors */
+  }
+}
 
 function matches(i: Incident, q: string): boolean {
   if (!q) return true;
@@ -58,6 +87,7 @@ function Kpi({ label, value, hint, tone, pulse }: { label: string; value: React.
 export default function OpsCenter() {
   const now = useNow();
   const desktop = useIsDesktop();
+  const isXl = useMediaQuery('(min-width: 1280px)');
   const { incidents, updates, loading, caps, simulateIncoming } = useIncidents();
   const { activeBolos } = useBolos();
   const { prefs, setPrefs, unlock, audioReady, voiceLabel } = useVoice();
@@ -73,6 +103,32 @@ export default function OpsCenter() {
   const [focus, setFocus] = useState<MapFocus | null>(null);
   const [mobileTab, setMobileTab] = useState<'queue' | 'map' | 'activity'>('queue');
   const [showFilters, setShowFilters] = useState(false);
+
+  const [initialPanels] = useState(readInitialPanelState);
+  const [leftOpen, setLeftOpen] = useState(initialPanels.left);
+  const [rightOpen, setRightOpen] = useState(initialPanels.right);
+  const [leftDragWidth, setLeftDragWidth] = useState<number | null>(null);
+  const [rightDragWidth, setRightDragWidth] = useState<number | null>(null);
+
+  const leftTargetWidth = isXl ? 380 : 360;
+  const leftWidth = leftDragWidth ?? (leftOpen ? leftTargetWidth : 0);
+  const rightWidth = rightDragWidth ?? (rightOpen ? RIGHT_PANEL_WIDTH : 0);
+
+  const toggleLeftPanel = useCallback(
+    (next: boolean) => {
+      setLeftOpen(next);
+      savePanelState(next, rightOpen);
+    },
+    [rightOpen],
+  );
+
+  const toggleRightPanel = useCallback(
+    (next: boolean) => {
+      setRightOpen(next);
+      savePanelState(leftOpen, next);
+    },
+    [leftOpen],
+  );
 
   const selected = selectedId ? incidents.find((i) => i.id === selectedId) ?? null : null;
 
@@ -345,8 +401,32 @@ export default function OpsCenter() {
       </div>
 
       {desktop ? (
-        <div className="flex min-h-0 flex-1">
-          <aside className="w-[360px] flex-shrink-0 border-r border-line bg-surface xl:w-[380px]" data-tour="ops-queue">{queuePanel}</aside>
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <aside
+            style={{ width: leftWidth }}
+            aria-hidden={leftWidth === 0}
+            className={cn(
+              'min-h-0 flex-shrink-0 overflow-hidden bg-surface',
+              leftDragWidth === null && 'transition-[width] duration-250 ease-out',
+            )}
+            data-tour="ops-queue"
+          >
+            <div
+              style={{ width: leftTargetWidth }}
+              className={cn('h-full', !leftOpen && leftDragWidth === null && 'invisible')}
+            >
+              {queuePanel}
+            </div>
+          </aside>
+          <SlideRail
+            side="left"
+            open={leftOpen}
+            panelWidth={leftTargetWidth}
+            label="incident queue"
+            badge={counts.open}
+            onDragWidth={setLeftDragWidth}
+            onToggle={toggleLeftPanel}
+          />
           <section className="relative min-w-0 flex-1" data-tour="ops-map">
             {map}
             {selected && (
@@ -355,7 +435,29 @@ export default function OpsCenter() {
               </div>
             )}
           </section>
-          <aside className="hidden w-[340px] flex-shrink-0 border-l border-line bg-surface 2xl:block">{activity}</aside>
+          <SlideRail
+            side="right"
+            open={rightOpen}
+            panelWidth={RIGHT_PANEL_WIDTH}
+            label="scanner and live activity"
+            onDragWidth={setRightDragWidth}
+            onToggle={toggleRightPanel}
+          />
+          <aside
+            style={{ width: rightWidth }}
+            aria-hidden={rightWidth === 0}
+            className={cn(
+              'min-h-0 flex-shrink-0 overflow-hidden bg-surface',
+              rightDragWidth === null && 'transition-[width] duration-250 ease-out',
+            )}
+          >
+            <div
+              style={{ width: RIGHT_PANEL_WIDTH }}
+              className={cn('h-full', !rightOpen && rightDragWidth === null && 'invisible')}
+            >
+              {activity}
+            </div>
+          </aside>
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
