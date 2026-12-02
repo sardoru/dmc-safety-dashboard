@@ -264,7 +264,7 @@ export default function OpsCenter() {
 
   const activity = (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex-shrink-0 border-b border-line p-3">
+      <div className="flex-shrink-0 border-b border-line p-3" data-tour="ops-scanner">
         <PoliceScanner />
       </div>
       <div className="flex flex-shrink-0 items-center justify-between px-4 pb-1 pt-3">
@@ -285,7 +285,7 @@ export default function OpsCenter() {
             <p className="eyebrow hidden sm:block">Public Safety · Live</p>
             <h1 className="truncate text-lg font-bold tracking-tight text-ink sm:text-2xl">Operations Center</h1>
           </div>
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2" data-tour="ops-voice-tools">
             {simulateIncoming && (
               <Button
                 size="sm"
@@ -314,7 +314,7 @@ export default function OpsCenter() {
             <BriefingPlayer compact />
           </div>
         </div>
-        <div className="no-scrollbar -mx-1 mt-3 flex gap-2 overflow-x-auto px-1">
+        <div className="no-scrollbar -mx-1 mt-3 flex gap-2 overflow-x-auto px-1" data-tour="ops-kpis">
           <Kpi label="New" value={kpi.newCount} tone={kpi.newCount ? 'danger' : undefined} pulse={kpi.newCount > 0} hint="awaiting pickup" />
           <Kpi label="Open" value={kpi.open} hint="new · ack · responding" />
           <Kpi label="P1–P2 open" value={kpi.urgent} tone={kpi.urgent ? 'warning' : undefined} hint="high priority" />
@@ -344,8 +344,8 @@ export default function OpsCenter() {
 
       {desktop ? (
         <div className="flex min-h-0 flex-1">
-          <aside className="w-[360px] flex-shrink-0 border-r border-line bg-surface xl:w-[380px]">{queuePanel}</aside>
-          <section className="relative min-w-0 flex-1">
+          <aside className="w-[360px] flex-shrink-0 border-r border-line bg-surface xl:w-[380px]" data-tour="ops-queue">{queuePanel}</aside>
+          <section className="relative min-w-0 flex-1" data-tour="ops-map">
             {map}
             {selected && (
               <div className="absolute inset-y-3 right-3 z-[600] flex w-[440px] max-w-[calc(100%-1.5rem)] animate-slide-in-right flex-col overflow-hidden rounded-3xl border border-line bg-surface shadow-pop">
@@ -357,7 +357,7 @@ export default function OpsCenter() {
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex-shrink-0 border-b border-line bg-surface px-3 py-2">
+          <div className="flex-shrink-0 border-b border-line bg-surface px-3 py-2" data-tour="ops-mobile-tabs">
             <Segmented
               label="Ops view"
               className="w-full [&>button]:flex-1"
@@ -371,8 +371,8 @@ export default function OpsCenter() {
             />
           </div>
           <div className="min-h-0 flex-1 bg-surface">
-            {mobileTab === 'queue' && queuePanel}
-            {mobileTab === 'map' && map}
+            {mobileTab === 'queue' && <div className="h-full" data-tour="ops-queue">{queuePanel}</div>}
+            {mobileTab === 'map' && <div className="h-full" data-tour="ops-map">{map}</div>}
             {mobileTab === 'activity' && activity}
           </div>
           <Sheet open={Boolean(selected)} onClose={() => setSelectedId(null)} label={selected ? `Report ${selected.ref}` : 'Report'}>

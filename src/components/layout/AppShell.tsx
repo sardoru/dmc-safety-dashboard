@@ -70,6 +70,27 @@ function DemoBar() {
   );
 }
 
+function tourIdForNav(to: string): string | undefined {
+  switch (to) {
+    case '/report':
+      return 'nav-report';
+    case '/bolo':
+      return 'nav-bolo';
+    case '/insights':
+      return 'nav-insights';
+    case '/admin':
+      return 'nav-admin';
+    case '/account':
+      return 'nav-settings';
+    case '/ops':
+      return 'nav-ops';
+    case '/home':
+      return 'nav-home';
+    default:
+      return undefined;
+  }
+}
+
 function Sidebar() {
   const { role, displayName, signOut, isDemo } = useAuth();
   const { profile } = useProfile();
@@ -86,11 +107,13 @@ function Sidebar() {
       <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="Main">
         {items.map((item) => {
           const Icon = item.icon;
+          const tourId = tourIdForNav(item.to);
           if (item.primary) {
             return (
               <NavLink
                 key={item.to}
                 to={item.to}
+                data-tour={tourId}
                 className={({ isActive }) =>
                   cn(
                     'my-2 flex h-11 items-center gap-3 rounded-xl px-3 text-sm font-semibold shadow-sm transition-colors',
@@ -107,6 +130,7 @@ function Sidebar() {
             <NavLink
               key={item.to}
               to={item.to}
+              data-tour={tourId}
               className={({ isActive }) =>
                 cn(
                   'flex h-10 items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors',
@@ -131,6 +155,7 @@ function Sidebar() {
       <div className="space-y-3 border-t border-line p-3">
         <a
           href="tel:911"
+          data-tour="nav-911"
           className="flex items-center gap-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-red-700 transition-colors hover:bg-red-100 dark:border-red-500/25 dark:bg-red-500/10 dark:text-red-300 dark:hover:bg-red-500/15"
         >
           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-red-600 text-white">
@@ -183,6 +208,7 @@ function DesktopTopBar({ onOpenHelp }: { onOpenHelp: () => void }) {
       <div className="flex items-center gap-2">
         <button
           type="button"
+          data-tour="top-help"
           onClick={onOpenHelp}
           className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface-2 px-2.5 text-[12px] font-semibold text-ink transition-colors hover:border-accent hover:bg-accent-soft/50 hover:text-accent-strong"
           aria-label="Open walkthrough guide"
@@ -212,6 +238,7 @@ function MobileTopBar({ onOpenHelp }: { onOpenHelp: () => void }) {
         )}
         <button
           type="button"
+          data-tour="top-help"
           onClick={onOpenHelp}
           className="inline-flex h-9 items-center gap-1 rounded-xl border border-line bg-surface-2 px-2.5 text-[12px] font-semibold text-ink transition-colors hover:border-accent hover:text-accent-strong"
           aria-label="Help"
@@ -219,13 +246,13 @@ function MobileTopBar({ onOpenHelp }: { onOpenHelp: () => void }) {
           <CircleHelp className="h-3.5 w-3.5 text-accent-strong" aria-hidden />
           <span>Help</span>
         </button>
-        <a href="tel:911" className="inline-flex h-9 items-center gap-1 rounded-xl bg-red-600 px-2.5 text-[12px] font-bold text-white" aria-label="Call 911">
+        <a href="tel:911" data-tour="nav-911" className="inline-flex h-9 items-center gap-1 rounded-xl bg-red-600 px-2.5 text-[12px] font-bold text-white" aria-label="Call 911">
           <Phone className="h-3.5 w-3.5" /> 911
         </a>
         <IconButton label="Toggle theme" size="sm" onClick={toggleTheme}>
           {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
         </IconButton>
-        <Link to="/account" aria-label="Settings">
+        <Link to="/account" data-tour="nav-settings" aria-label="Settings">
           <Avatar name={displayName} size="sm" />
         </Link>
       </div>
@@ -252,6 +279,7 @@ function MobileTabs() {
             <NavLink
               key={item.to}
               to={item.to}
+              data-tour={tourIdForNav(item.to)}
               className={({ isActive }) =>
                 cn(
                   'relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-semibold transition-colors',

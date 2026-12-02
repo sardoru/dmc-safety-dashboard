@@ -80,7 +80,7 @@ export default function BusinessHome() {
               {openMine > 0 && ` · ${openMine} of your reports open`}
             </p>
           </div>
-          <div>
+          <div data-tour="biz-quick-report" className="rounded-2xl">
             <p className="mb-2 text-[12px] font-semibold uppercase tracking-[0.14em] text-navy-200">See something? Report it</p>
             <div className="grid grid-cols-3 gap-2">
               {[
@@ -119,7 +119,7 @@ export default function BusinessHome() {
 
       <div className="grid gap-6 xl:grid-cols-[1.35fr_1fr]">
         {/* Reports */}
-        <div className="min-w-0">
+        <div className="min-w-0" data-tour="biz-reports">
           <div className="mb-3 flex items-center justify-between gap-3">
             <Segmented
               label="Reports"
@@ -174,7 +174,7 @@ export default function BusinessHome() {
 
         {/* Side column */}
         <div className="space-y-6">
-          <Card padded={false} className="overflow-hidden">
+          <Card padded={false} className="overflow-hidden" data-tour="biz-map">
             <div className="flex items-center justify-between px-5 pb-3 pt-4">
               <h2 className="text-sm font-semibold text-ink">Your block</h2>
               <span className="text-[12px] text-muted">Last 48 hours</span>
@@ -195,7 +195,7 @@ export default function BusinessHome() {
             </div>
           </Card>
 
-          <Card>
+          <Card data-tour="biz-alerts">
             <CardHeader
               title="Spoken alerts"
               subtitle="Hear nearby alerts and updates on your reports, read aloud."
@@ -216,7 +216,7 @@ export default function BusinessHome() {
             />
           </Card>
 
-          <Card>
+          <Card data-tour="biz-bolos">
             <SectionTitle
               count={activeBolos.length}
               action={
