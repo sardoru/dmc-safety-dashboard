@@ -13,7 +13,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!assertion?.id) return sendError(res, 400, 'Missing assertion');
 
   const challenge = challengeFromAssertion(assertion);
-  if (!challenge) return sendError(res, 400, 'Malformed assertion');
+  if (!challenge || challenge.startsWith('qr:')) return sendError(res, 400, 'Malformed assertion');
 
   const { rpID, origin } = rpInfo(req);
   const admin = getAdmin();
@@ -21,12 +21,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // Confirm we issued this challenge and it hasn't expired.
   const { data: challengeRow } = await admin
     .from('webauthn_challenges')
-    .select('id')
+    .select('id, email')
     .eq('challenge', challenge)
     .eq('type', 'authentication')
     .gt('expires_at', new Date().toISOString())
     .maybeSingle();
-  if (!challengeRow) return sendError(res, 400, 'Sign-in session expired — try again');
+  if (!challengeRow || (typeof challengeRow.email === 'string' && challengeRow.email.startsWith('qr-bind:'))) {
+    return sendError(res, 400, 'Sign-in session expired — try again');
+  }
 
   // Identify the passkey + its owner.
   const { data: passkey } = await admin

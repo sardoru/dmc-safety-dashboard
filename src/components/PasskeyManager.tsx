@@ -87,7 +87,11 @@ export default function PasskeyManager({
   };
 
   if (!passkeysSupported()) {
-    return <p className="text-sm text-muted">This device or browser doesn’t support passkeys. Use the email sign-in link instead.</p>;
+    return (
+      <p className="text-sm text-muted">
+        This device or browser can’t create passkeys directly. Add a passkey on your phone, then use it to sign in here with a QR code.
+      </p>
+    );
   }
 
   return (

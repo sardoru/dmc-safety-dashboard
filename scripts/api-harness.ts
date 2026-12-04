@@ -1339,6 +1339,7 @@ async function main() {
   await mpdChecks();
   await dmcBoundsChecks();
   await voiceToolAndAutoIngestChecks();
+  await passkeyQrChecks();
 
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
@@ -2746,6 +2747,302 @@ async function voiceToolAndAutoIngestChecks() {
       /reports_kind_check[\s\S]*'scanner'/.test(mig0010) &&
       /create table if not exists public\.scanner_worker_status/.test(mig0010),
   );
+}
+
+// ---------------------------------------------------------------- Passkey QR code sign-in
+async function passkeyQrChecks() {
+  console.log('passkey QR code sign-in');
+  const { generateKeyPairSync, createSign, randomUUID } = await import('node:crypto');
+
+  // Generate a real ES256 (P-256) WebAuthn keypair + minimal COSE_Key CBOR encoding.
+  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const jwk = publicKey.export({ format: 'jwk' }) as { x: string; y: string };
+  const xBytes = Buffer.from(jwk.x, 'base64url');
+  const yBytes = Buffer.from(jwk.y, 'base64url');
+  // CBOR map(5): { 1: 2 (EC2), 3: -7 (ES256), -1: 1 (P-256), -2: x(32), -3: y(32) }
+  const cosePubKey = Buffer.concat([
+    Buffer.from([0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20]),
+    xBytes,
+    Buffer.from([0x22, 0x58, 0x20]),
+    yBytes,
+  ]);
+  const credId = 'cred-qr-test-1';
+
+  interface ChallengeRow {
+    id: string;
+    user_id: string | null;
+    email: string | null;
+    challenge: string;
+    type: string;
+    expires_at: string;
+  }
+
+  const challenges: ChallengeRow[] = [];
+  const passkeys = [
+    {
+      id: 'pk-qr-1',
+      user_id: USERS['tok-off'].id,
+      credential_id: credId,
+      public_key: cosePubKey.toString('base64url'),
+      counter: 1,
+      transports: ['internal'],
+      last_used_at: null as string | null,
+    },
+  ];
+
+  const matchRow = (row: Record<string, unknown>, params: URLSearchParams): boolean => {
+    for (const [k, raw] of params.entries()) {
+      if (k === 'select' || k === 'order' || k === 'limit') continue;
+      const v = row[k];
+      if (raw.startsWith('eq.')) {
+        if (String(v ?? '') !== raw.slice(3)) return false;
+      } else if (raw.startsWith('gt.')) {
+        if (new Date(String(v)).getTime() <= new Date(raw.slice(3)).getTime()) return false;
+      } else if (raw.startsWith('lt.')) {
+        if (new Date(String(v)).getTime() >= new Date(raw.slice(3)).getTime()) return false;
+      }
+    }
+    return true;
+  };
+
+  process.env.SITE_URL = 'https://www.901safety.com';
+  process.env.RP_ID = '901safety.com';
+  process.env.RP_ORIGIN = 'https://www.901safety.com';
+
+  upstream = (url, init) => {
+    const method = (init.method ?? 'GET').toUpperCase();
+    const u = new URL(url);
+    const single = (init.headers?.['accept'] ?? '').includes('vnd.pgrst.object');
+
+    if (url.startsWith('https://fake.supabase.co/rest/v1/webauthn_challenges')) {
+      if (method === 'POST') {
+        const b = JSON.parse(String(init.body)) as Partial<ChallengeRow>;
+        const row: ChallengeRow = {
+          id: randomUUID(),
+          user_id: b.user_id ?? null,
+          email: b.email ?? null,
+          challenge: b.challenge ?? '',
+          type: b.type ?? 'authentication',
+          expires_at: b.expires_at ?? new Date(Date.now() + 5 * 60_000).toISOString(),
+        };
+        challenges.push(row);
+        return single ? json(201, row) : json(201, [row]);
+      }
+      if (method === 'GET') {
+        const rows = challenges.filter((c) => matchRow(c as unknown as Record<string, unknown>, u.searchParams));
+        return single ? (rows[0] ? json(200, rows[0]) : json(406, {})) : json(200, rows);
+      }
+      if (method === 'PATCH') {
+        const patch = JSON.parse(String(init.body)) as Partial<ChallengeRow>;
+        const matched = challenges.filter((c) => matchRow(c as unknown as Record<string, unknown>, u.searchParams));
+        for (const m of matched) Object.assign(m, patch);
+        return single ? (matched[0] ? json(200, matched[0]) : json(406, {})) : json(200, matched);
+      }
+      if (method === 'DELETE') {
+        const matched = challenges.filter((c) => matchRow(c as unknown as Record<string, unknown>, u.searchParams));
+        for (const m of matched) {
+          const idx = challenges.indexOf(m);
+          if (idx >= 0) challenges.splice(idx, 1);
+        }
+        return single ? (matched[0] ? json(200, matched[0]) : json(406, {})) : json(200, matched);
+      }
+    }
+
+    if (url.startsWith('https://fake.supabase.co/rest/v1/passkeys')) {
+      if (method === 'GET') {
+        const rows = passkeys.filter((p) => matchRow(p as unknown as Record<string, unknown>, u.searchParams));
+        return single ? (rows[0] ? json(200, rows[0]) : json(406, {})) : json(200, rows);
+      }
+      if (method === 'PATCH') {
+        const patch = JSON.parse(String(init.body)) as Record<string, unknown>;
+        const matched = passkeys.filter((p) => matchRow(p as unknown as Record<string, unknown>, u.searchParams));
+        for (const m of matched) Object.assign(m, patch);
+        return json(200, matched);
+      }
+    }
+
+    if (url.startsWith('https://fake.supabase.co/auth/v1/admin/generate_link') && method === 'POST') {
+      return json(200, {
+        action_link: 'https://www.901safety.com/auth/callback',
+        email_otp: '123456',
+        hashed_token: 'qr-magic-token-hash',
+        redirect_to: '',
+        verification_type: 'magiclink',
+        id: USERS['tok-off'].id,
+        email: USERS['tok-off'].email,
+      });
+    }
+    if (url.startsWith('https://fake.supabase.co/auth/v1/verify') && method === 'POST') {
+      return json(200, {
+        access_token: 'qr-access-jwt',
+        refresh_token: 'qr-refresh-jwt',
+        token_type: 'bearer',
+        expires_in: 3600,
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+        user: {
+          id: USERS['tok-off'].id,
+          email: USERS['tok-off'].email,
+          aud: 'authenticated',
+          role: 'authenticated',
+          app_metadata: {},
+          user_metadata: {},
+          created_at: '2026-01-01T00:00:00Z',
+        },
+      });
+    }
+    return null;
+  };
+
+  // Helper to build a real signed WebAuthn assertion for a given challenge.
+  const signAssertion = (challenge: string, counter: number) => {
+    const clientDataJSON = Buffer.from(
+      JSON.stringify({ type: 'webauthn.get', challenge, origin: 'https://www.901safety.com', crossOrigin: false }),
+    );
+    const rpIdHash = createHash('sha256').update('901safety.com').digest();
+    const flags = Buffer.from([0x05]); // UP | UV
+    const signCount = Buffer.alloc(4);
+    signCount.writeUInt32BE(counter, 0);
+    const authenticatorData = Buffer.concat([rpIdHash, flags, signCount]);
+    const clientDataHash = createHash('sha256').update(clientDataJSON).digest();
+    const signer = createSign('SHA256');
+    signer.update(Buffer.concat([authenticatorData, clientDataHash]));
+    const signature = signer.sign(privateKey);
+    return {
+      id: credId,
+      rawId: credId,
+      type: 'public-key' as const,
+      clientExtensionResults: {},
+      response: {
+        clientDataJSON: clientDataJSON.toString('base64url'),
+        authenticatorData: authenticatorData.toString('base64url'),
+        signature: signature.toString('base64url'),
+      },
+    };
+  };
+
+  // 1. Start QR session
+  let r = await run('api/passkeys/qr.ts', 'POST', null, { action: 'start', email: USERS['tok-off'].email });
+  const started = r.data as {
+    id: string;
+    token: string;
+    pollSecret: string;
+    code: string;
+    qrPath: string;
+    qrUrl: string;
+    expiresAt: string;
+  };
+  check(
+    'start returns QR session with 4-char code, URL and Cache-Control: no-store',
+    r.statusCode === 200 &&
+      r.headers['cache-control'] === 'no-store' &&
+      /^[A-Z0-9]{4}$/.test(started.code) &&
+      started.qrUrl === `https://www.901safety.com/auth/qr?s=${encodeURIComponent(`${started.id}.${started.token}`)}`,
+    { s: r.statusCode, h: r.headers, d: started },
+  );
+  const storedRow = challenges.find((c) => c.id === started.id);
+  check(
+    'raw QR token and pollSecret are hashed (never stored plaintext in webauthn_challenges)',
+    Boolean(storedRow) &&
+      storedRow!.challenge.startsWith('qr:pending:') &&
+      !storedRow!.challenge.includes(started.token) &&
+      !storedRow!.challenge.includes(started.pollSecret),
+    storedRow?.challenge,
+  );
+
+  // 2. Polling before approval
+  r = await run('api/passkeys/qr.ts', 'POST', null, { action: 'poll', id: started.id, pollSecret: 'wrong-secret' });
+  check('poll with wrong pollSecret → expired (never leaks pending state)', r.statusCode === 200 && r.data.status === 'expired', r.data);
+  r = await run('api/passkeys/qr.ts', 'POST', null, { action: 'poll', id: started.id, pollSecret: started.pollSecret });
+  check('poll with valid pollSecret while pending → pending', r.statusCode === 200 && r.data.status === 'pending', r.data);
+
+  // 3. Phone inspect
+  r = await run('api/passkeys/qr.ts', 'POST', null, { action: 'inspect', id: started.id, token: 'wrong-token' });
+  check('inspect with wrong token → 400', r.statusCode === 400, r.data);
+  r = await run('api/passkeys/qr.ts', 'POST', null, { action: 'inspect', id: started.id, token: started.token });
+  check('inspect with valid token returns matching verification code', r.statusCode === 200 && r.data.valid === true && r.data.code === started.code, r.data);
+
+  // 4. Phone WebAuthn options + hybrid transport hint
+  r = await run('api/passkeys/qr.ts', 'POST', null, { action: 'options', id: started.id, token: started.token });
+  const qrOpts = r.data as { challenge: string; allowCredentials?: { id: string; transports?: string[] }[] };
+  check(
+    'options returns WebAuthn challenge and adds hybrid transport hint',
+    r.statusCode === 200 &&
+      typeof qrOpts.challenge === 'string' &&
+      qrOpts.allowCredentials?.[0]?.id === credId &&
+      Boolean(qrOpts.allowCredentials?.[0]?.transports?.includes('hybrid')),
+    qrOpts,
+  );
+
+  // 5. Cross-endpoint isolation: direct auth/verify rejects qr-bind challenge
+  const directReplayAssertion = signAssertion(qrOpts.challenge, 2);
+  r = await run('api/passkeys/auth/verify.ts', 'POST', null, { assertion: directReplayAssertion });
+  check('direct /api/passkeys/auth/verify rejects QR-bound challenge', r.statusCode === 400, r.data);
+
+  // 6. Phone approves with real cryptographically verified passkey assertion
+  const qrAssertion = signAssertion(qrOpts.challenge, 2);
+  r = await run('api/passkeys/qr.ts', 'POST', null, {
+    action: 'approve',
+    id: started.id,
+    token: started.token,
+    assertion: qrAssertion,
+  });
+  check(
+    'approve verifies ES256 passkey signature, bumps counter, and marks QR session approved',
+    r.statusCode === 200 && r.data.approved === true && passkeys[0].counter === 2 && Boolean(passkeys[0].last_used_at),
+    { s: r.statusCode, d: r.data, counter: passkeys[0].counter },
+  );
+
+  // Replay approval fails
+  r = await run('api/passkeys/qr.ts', 'POST', null, {
+    action: 'approve',
+    id: started.id,
+    token: started.token,
+    assertion: qrAssertion,
+  });
+  check('replaying approve on already-approved QR session → 400', r.statusCode === 400, r.data);
+
+  // 7. Waiting screen polls and receives one-time Supabase session tokens
+  r = await run('api/passkeys/qr.ts', 'POST', null, { action: 'poll', id: started.id, pollSecret: started.pollSecret });
+  check(
+    'poll after approval mints session and returns access_token + refresh_token',
+    r.statusCode === 200 &&
+      r.data.status === 'approved' &&
+      r.data.access_token === 'qr-access-jwt' &&
+      r.data.refresh_token === 'qr-refresh-jwt',
+    r.data,
+  );
+
+  // Second poll cannot replay session minting
+  r = await run('api/passkeys/qr.ts', 'POST', null, { action: 'poll', id: started.id, pollSecret: started.pollSecret });
+  check('second poll after claim → expired (one-time claim)', r.statusCode === 200 && r.data.status === 'expired', r.data);
+
+  // 8. Cancel deletes the pending QR session
+  const started2 = (await run('api/passkeys/qr.ts', 'POST', null, { action: 'start' })).data as {
+    id: string;
+    token: string;
+    pollSecret: string;
+  };
+  await run('api/passkeys/qr.ts', 'POST', null, { action: 'cancel', id: started2.id, pollSecret: started2.pollSecret });
+  r = await run('api/passkeys/qr.ts', 'POST', null, { action: 'inspect', id: started2.id, token: started2.token });
+  check('cancel deletes QR session so inspect fails', r.statusCode === 400, r.data);
+
+  // 9. Native WebAuthn options also support hybrid QR + discoverable registration
+  r = await run('api/passkeys/auth/options.ts', 'POST', null, { email: USERS['tok-off'].email });
+  check(
+    'native /api/passkeys/auth/options adds hybrid transport for cross-device QR',
+    r.statusCode === 200 && Boolean(r.data.allowCredentials?.[0]?.transports?.includes('hybrid')),
+    r.data,
+  );
+  r = await run('api/passkeys/register/options.ts', 'POST', 'tok-off', {});
+  check(
+    'native /api/passkeys/register/options requires discoverable residentKey',
+    r.statusCode === 200 && r.data.authenticatorSelection?.residentKey === 'required',
+    r.data?.authenticatorSelection,
+  );
+
+  delete process.env.SITE_URL;
+  delete process.env.RP_ID;
+  delete process.env.RP_ORIGIN;
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

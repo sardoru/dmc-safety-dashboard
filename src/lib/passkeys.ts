@@ -69,6 +69,71 @@ export async function deletePasskey(id: string): Promise<void> {
   if (error) throw error;
 }
 
+export interface QrPasskeySession {
+  id: string;
+  token: string;
+  pollSecret: string;
+  code: string;
+  qrPath: string;
+  qrUrl: string;
+  expiresAt: string;
+}
+
+export type QrPasskeyPollResult =
+  | { status: 'pending'; expiresAt: string }
+  | { status: 'expired' }
+  | { status: 'approved'; access_token: string; refresh_token: string };
+
+/** Start a cross-device QR passkey sign-in session from any browser or wall screen. */
+export async function startQrPasskeyLogin(email?: string): Promise<QrPasskeySession> {
+  return apiFetch<QrPasskeySession>('/api/passkeys/qr', {
+    method: 'POST',
+    json: { action: 'start', email: email?.trim().toLowerCase() || undefined },
+  });
+}
+
+export async function pollQrPasskeyLogin(id: string, pollSecret: string): Promise<QrPasskeyPollResult> {
+  return apiFetch<QrPasskeyPollResult>('/api/passkeys/qr', {
+    method: 'POST',
+    json: { action: 'poll', id, pollSecret },
+  });
+}
+
+export async function cancelQrPasskeyLogin(id: string, pollSecret: string): Promise<void> {
+  await apiFetch('/api/passkeys/qr', {
+    method: 'POST',
+    json: { action: 'cancel', id, pollSecret },
+  }).catch(() => {});
+}
+
+export async function applyQrPasskeySession(access_token: string, refresh_token: string): Promise<void> {
+  const { error } = await supabase.auth.setSession({ access_token, refresh_token });
+  if (error) throw error;
+}
+
+export async function inspectQrPasskeyLogin(
+  id: string,
+  token: string,
+): Promise<{ valid: true; code: string; expiresAt: string }> {
+  return apiFetch<{ valid: true; code: string; expiresAt: string }>('/api/passkeys/qr', {
+    method: 'POST',
+    json: { action: 'inspect', id, token },
+  });
+}
+
+/** Called on the phone that scanned the QR code: verifies a local passkey and approves the waiting screen. */
+export async function approveQrPasskeyLogin(id: string, token: string): Promise<void> {
+  const optionsJSON = await apiFetch<PublicKeyCredentialRequestOptionsJSON>('/api/passkeys/qr', {
+    method: 'POST',
+    json: { action: 'options', id, token },
+  });
+  const assertion = await startAuthentication({ optionsJSON });
+  await apiFetch<{ approved: true }>('/api/passkeys/qr', {
+    method: 'POST',
+    json: { action: 'approve', id, token, assertion },
+  });
+}
+
 function guessDeviceLabel(): string {
   const ua = navigator.userAgent;
   if (/iPhone|iPad|iPod/.test(ua)) return 'Apple device (iOS)';

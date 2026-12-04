@@ -36,6 +36,7 @@ window.addEventListener('vite:preloadError', (event) => {
 const Landing = lazy(() => import('./pages/Landing'));
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const AuthCallback = lazy(() => import('./pages/AuthCallback'));
+const QrPasskeyApprove = lazy(() => import('./pages/QrPasskeyApprove'));
 const JoinPage = lazy(() => import('./pages/JoinPage'));
 const LiveMap = lazy(() => import('./pages/LiveMap'));
 const WallDisplay = lazy(() => import('./pages/WallDisplay'));
@@ -65,6 +66,7 @@ createRoot(document.getElementById('root')!).render(
                             <Route path="/welcome" element={<Landing />} />
                             <Route path="/login" element={<LoginPage />} />
                             <Route path="/auth/callback" element={<AuthCallback />} />
+                            <Route path="/auth/qr" element={<QrPasskeyApprove />} />
                             <Route path="/join" element={<JoinPage />} />
                             <Route path="/live" element={<LiveMap />} />
                             {/* The wall display: a private link (/tv#key=…) for a TV on an office wall. */}

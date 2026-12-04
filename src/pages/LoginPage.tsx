@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Building2, CircleCheck, CirclePlay, KeyRound, Mail, Send, ShieldCheck, Ticket, UserCog } from 'lucide-react';
+import { ArrowLeft, Building2, CircleCheck, CirclePlay, KeyRound, Mail, QrCode, Send, ShieldCheck, Ticket, UserCog } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useAppSettings } from '../hooks/useAppSettings';
 import { loginWithPasskey, passkeysSupported } from '../lib/passkeys';
+import PasskeyQrDialog from '../components/auth/PasskeyQrDialog';
 import Logo from '../components/brand/Logo';
 import BrandImage from '../components/brand/BrandImage';
 import { Button } from '../components/ui/Button';
@@ -22,11 +23,14 @@ export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [status, setStatus] = useState<'idle' | 'sending' | 'sent'>('idle');
   const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
   const [error, setError] = useState('');
+  const [showQrHint, setShowQrHint] = useState(false);
   // Invite-only: the sign-up gate turned a new address away.
   const [gated, setGated] = useState(false);
   const { settings } = useAppSettings();
   const inviteOnly = settings.signupMode === 'invite';
+  const localPasskeysSupported = passkeysSupported();
 
   useEffect(() => {
     if (session) navigate(from || (role ? homePathFor(role) : '/'), { replace: true });
@@ -36,6 +40,7 @@ export default function LoginPage() {
     e.preventDefault();
     if (!email.trim()) return;
     setError('');
+    setShowQrHint(false);
     setGated(false);
     setStatus('sending');
     try {
@@ -51,15 +56,26 @@ export default function LoginPage() {
 
   const handlePasskey = async () => {
     setError('');
+    setShowQrHint(false);
+    if (!localPasskeysSupported) {
+      setQrOpen(true);
+      return;
+    }
     setPasskeyBusy(true);
     try {
       await loginWithPasskey(email.trim() ? email : undefined);
       navigate(from || '/', { replace: true });
     } catch (err) {
+      setShowQrHint(true);
       setError(err instanceof Error && err.message ? `Passkey sign-in failed: ${err.message}` : 'Passkey sign-in was cancelled or failed.');
     } finally {
       setPasskeyBusy(false);
     }
+  };
+
+  const handleQrSuccess = () => {
+    setQrOpen(false);
+    navigate(from || '/', { replace: true });
   };
 
   const enterDemo = (r: Role) => {
@@ -146,7 +162,24 @@ export default function LoginPage() {
                     required
                   />
                 </div>
-                {error && <Banner tone="danger">{error}</Banner>}
+                {error && (
+                  <Banner tone="danger">
+                    {error}
+                    {showQrHint && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setError('');
+                          setShowQrHint(false);
+                          setQrOpen(true);
+                        }}
+                        className="mt-1.5 block font-semibold underline underline-offset-2"
+                      >
+                        Scan a QR code with your phone instead
+                      </button>
+                    )}
+                  </Banner>
+                )}
                 {gated && (
                   <Banner tone="warning" title="Membership is by invitation">
                     There’s no account for {email.trim()} yet. Join with an access code, or ask to join and an administrator
@@ -166,16 +199,63 @@ export default function LoginPage() {
                 </Button>
               </form>
 
-              {passkeysSupported() && (
-                <>
-                  <div className="my-5 flex items-center gap-3 text-[12px] text-subtle">
-                    <span className="h-px flex-1 bg-line" /> or <span className="h-px flex-1 bg-line" />
-                  </div>
-                  <Button variant="secondary" block size="lg" loading={passkeyBusy} icon={<KeyRound className="h-4 w-4 text-accent-strong" />} onClick={() => void handlePasskey()}>
-                    Sign in with a passkey
+              <div className="my-5 flex items-center gap-3 text-[12px] text-subtle">
+                <span className="h-px flex-1 bg-line" /> or <span className="h-px flex-1 bg-line" />
+              </div>
+
+              {localPasskeysSupported ? (
+                <div className="space-y-2.5">
+                  <Button
+                    variant="secondary"
+                    block
+                    size="lg"
+                    loading={passkeyBusy}
+                    icon={<KeyRound className="h-4 w-4 text-accent-strong" />}
+                    onClick={() => void handlePasskey()}
+                  >
+                    Sign in with passkeys
                   </Button>
-                </>
+                  <Button
+                    variant="outline"
+                    block
+                    size="md"
+                    disabled={passkeyBusy}
+                    icon={<QrCode className="h-4 w-4 text-accent-strong" />}
+                    onClick={() => {
+                      setError('');
+                      setShowQrHint(false);
+                      setQrOpen(true);
+                    }}
+                  >
+                    Sign in with passkey QR code
+                  </Button>
+                </div>
+              ) : (
+                <div>
+                  <Button
+                    variant="secondary"
+                    block
+                    size="lg"
+                    icon={<QrCode className="h-4 w-4 text-accent-strong" />}
+                    onClick={() => {
+                      setError('');
+                      setQrOpen(true);
+                    }}
+                  >
+                    Sign in with passkeys
+                  </Button>
+                  <p className="mt-2 text-center text-[12px] text-subtle">
+                    Scan a QR code with your phone’s camera to verify with your passkey.
+                  </p>
+                </div>
               )}
+
+              <PasskeyQrDialog
+                open={qrOpen}
+                email={email.trim() || undefined}
+                onClose={() => setQrOpen(false)}
+                onSuccess={handleQrSuccess}
+              />
 
               <div className="mt-8 space-y-3 border-t border-line pt-6 text-[13px] text-muted">
                 <p className="flex gap-2.5">

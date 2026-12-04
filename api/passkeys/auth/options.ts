@@ -29,10 +29,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .from('passkeys')
         .select('credential_id, transports')
         .eq('user_id', profile.id);
-      allowCredentials = (keys ?? []).map((k) => ({
-        id: k.credential_id as string,
-        transports: (k.transports as AuthenticatorTransportFuture[]) ?? undefined,
-      }));
+      if (keys && keys.length > 0) {
+        allowCredentials = keys.map((k) => {
+          const stored = (k.transports as AuthenticatorTransportFuture[] | null) ?? [];
+          // Include 'hybrid' so browsers allow cross-device (phone QR) passkey
+          // sign-in even when the passkey was enrolled on another device.
+          const transports = stored.length
+            ? Array.from(new Set<AuthenticatorTransportFuture>([...stored, 'hybrid']))
+            : undefined;
+          return {
+            id: k.credential_id as string,
+            transports,
+          };
+        });
+      }
     }
   }
 
