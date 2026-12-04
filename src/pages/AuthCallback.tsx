@@ -20,14 +20,15 @@ export default function AuthCallback() {
     (async () => {
       const token_hash = params.get('token_hash');
       const type = (params.get('type') || 'magiclink') as EmailOtpType;
-      // An administrator's "set up a passkey" link lands on the one-tap prompt.
+      // An administrator's "set up a passkey" link or password reset link lands on its setup prompt.
       const setup = params.get('passkey') === 'setup';
-      const next = setup ? '/account?passkey=setup' : '/';
+      const passwordSetup = params.get('password') === 'setup' || type === 'recovery';
+      const next = setup ? '/account?passkey=setup' : passwordSetup ? '/account?password=setup' : '/';
 
-      // Already have a session (e.g. link opened twice)? Go on. A setup link is
-      // still verified first, so the passkey lands on the account it was sent to.
+      // Already have a session (e.g. link opened twice)? Go on. Setup/recovery links are
+      // still verified first, so the credential lands on the account it was sent to.
       const { data: existing } = await supabase.auth.getSession();
-      if (existing.session && !(setup && token_hash)) {
+      if (existing.session && !((setup || passwordSetup) && token_hash)) {
         navigate(next, { replace: true });
         return;
       }

@@ -23,6 +23,9 @@ interface AuthContextType {
   isOfficer: boolean;
   isAdmin: boolean;
   sendMagicLink: (email: string) => Promise<void>;
+  signInWithPassword: (email: string, password: string) => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<void>;
+  updatePassword: (password: string) => Promise<void>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   /** Demo mode only: act as a business / officer / admin (null = signed out). */
@@ -127,6 +130,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (error) throw error;
   }, []);
 
+  const signInWithPassword = useCallback(async (email: string, password: string) => {
+    const { error } = await supabase.auth.signInWithPassword({
+      email: email.trim().toLowerCase(),
+      password,
+    });
+    if (error) throw error;
+  }, []);
+
+  const sendPasswordReset = useCallback(async (email: string) => {
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
+      redirectTo: `${SITE_URL}/auth/callback?password=setup`,
+    });
+    if (error) throw error;
+  }, []);
+
+  const updatePassword = useCallback(async (password: string) => {
+    const { error } = await supabase.auth.updateUser({ password });
+    if (error) throw error;
+  }, []);
+
   const setDemoRole = useCallback((role: Role | null) => {
     setDemoRoleState(role);
     try {
@@ -174,6 +197,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isOfficer: role === 'officer' || role === 'admin',
         isAdmin: role === 'admin',
         sendMagicLink,
+        signInWithPassword,
+        sendPasswordReset,
+        updatePassword,
         signOut,
         refreshProfile,
         setDemoRole,

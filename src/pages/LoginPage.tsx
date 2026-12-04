@@ -1,6 +1,22 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Building2, CircleCheck, CirclePlay, KeyRound, Mail, QrCode, Send, ShieldCheck, Ticket, UserCog } from 'lucide-react';
+import {
+  ArrowLeft,
+  Building2,
+  CircleCheck,
+  CirclePlay,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Lock,
+  LogIn,
+  Mail,
+  QrCode,
+  Send,
+  ShieldCheck,
+  Ticket,
+  UserCog,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useAppSettings } from '../hooks/useAppSettings';
 import { loginWithPasskey, passkeysSupported } from '../lib/passkeys';
@@ -15,13 +31,15 @@ import { JOIN_FILM_DURATION } from '../film/filmMeta';
 import { formatTime } from '../film/time';
 
 export default function LoginPage() {
-  const { session, sendMagicLink, isDemo, setDemoRole, role } = useAuth();
+  const { session, sendMagicLink, signInWithPassword, sendPasswordReset, isDemo, setDemoRole, role } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const from = (location.state as { from?: string } | null)?.from;
 
   const [email, setEmail] = useState('');
-  const [status, setStatus] = useState<'idle' | 'sending' | 'sent'>('idle');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [status, setStatus] = useState<'idle' | 'sending' | 'signing-in' | 'resetting' | 'sent' | 'reset-sent'>('idle');
   const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
   const [error, setError] = useState('');
@@ -36,8 +54,45 @@ export default function LoginPage() {
     if (session) navigate(from || (role ? homePathFor(role) : '/'), { replace: true });
   }, [session, from, role, navigate]);
 
-  const handleMagicLink = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!email.trim()) return;
+    setError('');
+    setShowQrHint(false);
+    setGated(false);
+
+    if (password) {
+      setStatus('signing-in');
+      try {
+        await signInWithPassword(email, password);
+        navigate(from || '/', { replace: true });
+      } catch (err) {
+        setStatus('idle');
+        const message = err instanceof Error ? err.message : '';
+        if (/invalid login credentials/i.test(message)) {
+          setError(
+            'Incorrect email or password. If you usually sign in with an email link or passkey, click “Set / reset password” above to create one.',
+          );
+        } else {
+          setError(message || 'Could not sign in with that password. Try again.');
+        }
+      }
+      return;
+    }
+
+    setStatus('sending');
+    try {
+      await sendMagicLink(email);
+      setStatus('sent');
+    } catch (err) {
+      setStatus('idle');
+      const message = err instanceof Error ? err.message : '';
+      if (/access code|invitation/i.test(message)) setGated(true);
+      else setError(message || 'Could not send the link. Try again.');
+    }
+  };
+
+  const handleMagicLinkClick = async () => {
     if (!email.trim()) return;
     setError('');
     setShowQrHint(false);
@@ -51,6 +106,25 @@ export default function LoginPage() {
       const message = err instanceof Error ? err.message : '';
       if (/access code|invitation/i.test(message)) setGated(true);
       else setError(message || 'Could not send the link. Try again.');
+    }
+  };
+
+  const handlePasswordReset = async () => {
+    if (!email.trim()) {
+      setError('Enter your work email first, then click “Set / reset password”.');
+      return;
+    }
+    setError('');
+    setShowQrHint(false);
+    setGated(false);
+    setStatus('resetting');
+    try {
+      await sendPasswordReset(email);
+      setStatus('reset-sent');
+    } catch (err) {
+      setStatus('idle');
+      const message = err instanceof Error ? err.message : '';
+      setError(message || 'Could not send the password setup link. Try again.');
     }
   };
 
@@ -95,7 +169,7 @@ export default function LoginPage() {
           </Link>
         </div>
 
-        <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-10">
+        <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-6">
           {isDemo ? (
             <>
               <h1 className="text-3xl font-bold tracking-tight text-ink">Explore the demo</h1>
@@ -122,46 +196,103 @@ export default function LoginPage() {
                 ))}
               </div>
             </>
-          ) : status === 'sent' ? (
+          ) : status === 'sent' || status === 'reset-sent' ? (
             <div className="text-center">
               <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400">
                 <CircleCheck className="h-8 w-8" />
               </span>
               <h1 className="mt-5 text-2xl font-bold tracking-tight text-ink">Check your inbox</h1>
-              <p className="mt-2 text-[15px] text-muted">
-                We sent a secure sign-in link to <span className="font-semibold text-ink">{email}</span>. It works once and expires in an hour.
-              </p>
-              <p className="mt-4 text-[13px] text-subtle">Open the email on this device and tap “Sign in”. You can close this tab.</p>
+              {status === 'reset-sent' ? (
+                <>
+                  <p className="mt-2 text-[15px] text-muted">
+                    If <span className="font-semibold text-ink">{email}</span> has an account, we sent a password setup link.
+                  </p>
+                  <p className="mt-4 text-[13px] text-subtle">
+                    Open the email on your phone or laptop to set your password, then come back here and sign in.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="mt-2 text-[15px] text-muted">
+                    We sent a secure sign-in link to <span className="font-semibold text-ink">{email}</span>. It works once and expires in an hour.
+                  </p>
+                  <p className="mt-4 text-[13px] text-subtle">Open the email on this device and tap “Sign in”. You can close this tab.</p>
+                </>
+              )}
               <button onClick={() => setStatus('idle')} className="mt-6 text-sm font-semibold text-accent-strong hover:underline">
-                Use a different email
+                Back to sign in
               </button>
             </div>
           ) : (
             <>
               <h1 className="text-3xl font-bold tracking-tight text-ink">Sign in</h1>
-              <p className="mt-2 text-[15px] text-muted">Businesses and public-safety officers sign in with a secure email link or a passkey — no passwords.</p>
+              <p className="mt-2 text-[15px] text-muted">
+                Businesses and public-safety officers sign in with a password, a secure email link, or a passkey.
+              </p>
 
-              <form onSubmit={handleMagicLink} className="mt-8 space-y-3">
-                <label htmlFor="email" className="label">
-                  Work email
-                </label>
-                <div className="relative">
-                  <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle" />
-                  <input
-                    id="email"
-                    type="email"
-                    autoComplete="email webauthn"
-                    value={email}
-                    onChange={(e) => {
-                      setEmail(e.target.value);
-                      setError('');
-                      setGated(false);
-                    }}
-                    placeholder="you@business.com"
-                    className="input h-12 pl-10 text-[15px]"
-                    required
-                  />
+              <form onSubmit={handleSubmit} className="mt-6 space-y-3">
+                <div>
+                  <label htmlFor="email" className="label">
+                    Work email
+                  </label>
+                  <div className="relative">
+                    <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle" />
+                    <input
+                      id="email"
+                      type="email"
+                      autoComplete="email webauthn"
+                      value={email}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        setError('');
+                        setGated(false);
+                      }}
+                      placeholder="you@business.com"
+                      className="input h-12 pl-10 text-[15px]"
+                      required
+                    />
+                  </div>
                 </div>
+
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label htmlFor="password" className="label !mb-0">
+                      Password <span className="font-normal text-subtle">(optional for email link)</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => void handlePasswordReset()}
+                      disabled={status !== 'idle'}
+                      className="text-[12px] font-semibold text-accent-strong hover:underline disabled:opacity-50"
+                    >
+                      {status === 'resetting' ? 'Sending…' : 'Set / reset password'}
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle" />
+                    <input
+                      id="password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        setError('');
+                      }}
+                      placeholder="Enter password or leave blank for email link"
+                      className="input h-12 pl-10 pr-11 text-[15px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-subtle hover:bg-surface-3 hover:text-ink"
+                    >
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+
                 {error && (
                   <Banner tone="danger">
                     {error}
@@ -194,12 +325,43 @@ export default function LoginPage() {
                     </span>
                   </Banner>
                 )}
-                <Button type="submit" block size="lg" loading={status === 'sending'} disabled={!email.trim()} icon={<Send className="h-4 w-4" />}>
-                  {status === 'sending' ? 'Sending link…' : 'Email me a sign-in link'}
-                </Button>
+
+                {password ? (
+                  <div className="space-y-2 pt-0.5">
+                    <Button
+                      type="submit"
+                      block
+                      size="lg"
+                      loading={status === 'signing-in'}
+                      disabled={!email.trim() || status === 'sending' || status === 'resetting'}
+                      icon={<LogIn className="h-4 w-4" />}
+                    >
+                      {status === 'signing-in' ? 'Signing in…' : 'Sign in with password'}
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => void handleMagicLinkClick()}
+                      disabled={!email.trim() || status !== 'idle'}
+                      className="block w-full py-1 text-center text-[13px] font-semibold text-muted hover:text-ink disabled:opacity-50"
+                    >
+                      Or email me a sign-in link instead
+                    </button>
+                  </div>
+                ) : (
+                  <Button
+                    type="submit"
+                    block
+                    size="lg"
+                    loading={status === 'sending'}
+                    disabled={!email.trim() || status === 'resetting'}
+                    icon={<Send className="h-4 w-4" />}
+                  >
+                    {status === 'sending' ? 'Sending link…' : 'Email me a sign-in link'}
+                  </Button>
+                )}
               </form>
 
-              <div className="my-5 flex items-center gap-3 text-[12px] text-subtle">
+              <div className="my-4 flex items-center gap-3 text-[12px] text-subtle">
                 <span className="h-px flex-1 bg-line" /> or <span className="h-px flex-1 bg-line" />
               </div>
 
