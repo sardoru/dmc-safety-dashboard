@@ -9,6 +9,10 @@ import { isOpen } from '../../lib/taxonomy';
 import { cn } from '../../lib/format';
 import Logo, { LogoMark } from '../brand/Logo';
 import SuperAdminNotificationBell from '../admin/SuperAdminNotificationBell';
+import {
+  useSuperAdminNotifications,
+  type SuperAdminNotificationsState,
+} from '../admin/useSuperAdminNotifications';
 import WalkthroughGuide from '../help/WalkthroughGuide';
 import { hasSeenWalkthrough, markWalkthroughSeen, walkthroughStorageKey } from '../help/walkthroughData';
 import { Avatar, LiveDot } from '../ui/Misc';
@@ -203,7 +207,13 @@ function Sidebar() {
   );
 }
 
-function DesktopTopBar({ onOpenHelp }: { onOpenHelp: () => void }) {
+function DesktopTopBar({
+  onOpenHelp,
+  notifications,
+}: {
+  onOpenHelp: () => void;
+  notifications: SuperAdminNotificationsState;
+}) {
   const { role, isDemo, isSuperAdmin } = useAuth();
   const location = useLocation();
   const activeNav = navFor(role, isSuperAdmin).find((item) => location.pathname.startsWith(item.to));
@@ -236,7 +246,7 @@ function DesktopTopBar({ onOpenHelp }: { onOpenHelp: () => void }) {
             Privacy Policy
           </Link>
         </nav>
-        <SuperAdminNotificationBell />
+        <SuperAdminNotificationBell state={notifications} />
         <button
           type="button"
           data-tour="top-help"
@@ -252,7 +262,13 @@ function DesktopTopBar({ onOpenHelp }: { onOpenHelp: () => void }) {
   );
 }
 
-function MobileTopBar({ onOpenHelp }: { onOpenHelp: () => void }) {
+function MobileTopBar({
+  onOpenHelp,
+  notifications,
+}: {
+  onOpenHelp: () => void;
+  notifications: SuperAdminNotificationsState;
+}) {
   const { theme, toggleTheme } = useTheme();
   const { displayName, isDemo } = useAuth();
   return (
@@ -267,7 +283,7 @@ function MobileTopBar({ onOpenHelp }: { onOpenHelp: () => void }) {
             <LiveDot /> Live
           </span>
         )}
-        <SuperAdminNotificationBell compact />
+        <SuperAdminNotificationBell state={notifications} compact />
         <button
           type="button"
           data-tour="top-help"
@@ -354,6 +370,7 @@ function MobileTabs() {
 export default function AppShell() {
   const location = useLocation();
   const { userId, role } = useAuth();
+  const notifications = useSuperAdminNotifications();
   const fullBleed = location.pathname.startsWith('/ops');
 
   const walkthroughKey = role ? walkthroughStorageKey(userId, role) : null;
@@ -378,8 +395,8 @@ export default function AppShell() {
       <div className="flex min-h-0 flex-1">
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">
-          <DesktopTopBar onOpenHelp={openGuide} />
-          <MobileTopBar onOpenHelp={openGuide} />
+          <DesktopTopBar onOpenHelp={openGuide} notifications={notifications} />
+          <MobileTopBar onOpenHelp={openGuide} notifications={notifications} />
           <main
             id="main"
             className={cn(
