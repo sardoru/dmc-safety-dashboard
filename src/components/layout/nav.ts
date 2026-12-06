@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import { ChartColumn, House, MonitorDot, ScanEye, Settings, ShieldCheck, SquarePen } from 'lucide-react';
+import { ChartColumn, Crown, House, MonitorDot, ScanEye, Settings, ShieldCheck, SquarePen } from 'lucide-react';
 import type { Role } from '../../types';
 
 export interface NavItem {
@@ -10,6 +10,8 @@ export interface NavItem {
   roles: Role[];
   /** Shown as the prominent action in the nav. */
   primary?: boolean;
+  /** Visible ONLY to the owner Super Admin account (sardoru@gmail.com). */
+  superAdminOnly?: boolean;
 }
 
 export const NAV: NavItem[] = [
@@ -19,11 +21,14 @@ export const NAV: NavItem[] = [
   { to: '/bolo', label: 'Lookout board', short: 'Lookout', icon: ScanEye, roles: ['business', 'officer', 'admin'] },
   { to: '/insights', label: 'Insights', short: 'Insights', icon: ChartColumn, roles: ['officer', 'admin'] },
   { to: '/admin', label: 'Administration', short: 'Admin', icon: ShieldCheck, roles: ['admin'] },
+  { to: '/audit', label: 'Owner Audit Log', short: 'Audit', icon: Crown, roles: ['admin'], superAdminOnly: true },
   { to: '/account', label: 'Settings', short: 'Settings', icon: Settings, roles: ['business', 'officer', 'admin'] },
 ];
 
-export function navFor(role: Role | null): NavItem[] {
-  return role ? NAV.filter((n) => n.roles.includes(role)) : [];
+export function navFor(role: Role | null, isSuperAdmin = false): NavItem[] {
+  return role
+    ? NAV.filter((n) => n.roles.includes(role) && (!n.superAdminOnly || isSuperAdmin))
+    : [];
 }
 
 export function homePathFor(role: Role | null): string {

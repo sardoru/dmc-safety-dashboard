@@ -1,6 +1,6 @@
 import { Suspense, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
-import { ChevronDown, CircleHelp, LogOut, Moon, Phone, Sun, FlaskConical } from 'lucide-react';
+import { ChevronDown, CircleHelp, LogOut, Moon, Phone, Scale, Sun, FlaskConical } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useIncidents } from '../../context/IncidentContext';
@@ -92,11 +92,11 @@ function tourIdForNav(to: string): string | undefined {
 }
 
 function Sidebar() {
-  const { role, displayName, signOut, isDemo } = useAuth();
+  const { role, displayName, signOut, isDemo, isSuperAdmin } = useAuth();
   const { profile } = useProfile();
   const { incidents } = useIncidents();
   const { theme, toggleTheme } = useTheme();
-  const items = navFor(role);
+  const items = navFor(role, isSuperAdmin);
   const openNew = incidents.filter((i) => i.status === 'active').length;
 
   return (
@@ -163,15 +163,31 @@ function Sidebar() {
           </span>
           <span className="leading-tight">
             <span className="block text-[13px] font-bold">Emergency? Call 911</span>
-            <span className="block text-[11px] opacity-80">This dashboard is not 911</span>
+            <span className="block text-[11px] opacity-80">Not 911 · Not official dispatch</span>
           </span>
         </a>
+        <Link
+          to="/legal"
+          className="flex items-center justify-between rounded-xl px-2.5 py-1.5 text-[12px] font-medium text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Scale className="h-3.5 w-3.5 text-accent-strong" aria-hidden />
+            Legal, Terms &amp; Privacy
+          </span>
+          <span className="text-[11px] text-subtle">→</span>
+        </Link>
         <div className="flex items-center gap-2.5 rounded-xl px-1 py-1">
           <Avatar name={displayName} />
           <div className="min-w-0 flex-1">
             <p className="truncate text-[13px] font-semibold text-ink">{displayName}</p>
             <p className="truncate text-[11px] text-muted">
-              {role === 'business' && profile ? profile.businessName : role ? ROLE_LABEL[role] : ''}
+              {isSuperAdmin
+                ? 'Super Admin · Owner'
+                : role === 'business' && profile
+                  ? profile.businessName
+                  : role
+                    ? ROLE_LABEL[role]
+                    : ''}
             </p>
           </div>
           <IconButton label={theme === 'dark' ? 'Light mode' : 'Dark mode'} size="sm" onClick={toggleTheme}>
@@ -187,9 +203,9 @@ function Sidebar() {
 }
 
 function DesktopTopBar({ onOpenHelp }: { onOpenHelp: () => void }) {
-  const { role, isDemo } = useAuth();
+  const { role, isDemo, isSuperAdmin } = useAuth();
   const location = useLocation();
-  const activeNav = navFor(role).find((item) => location.pathname.startsWith(item.to));
+  const activeNav = navFor(role, isSuperAdmin).find((item) => location.pathname.startsWith(item.to));
   return (
     <header className="hidden h-11 flex-shrink-0 items-center justify-between gap-3 border-b border-line bg-surface/90 px-5 backdrop-blur-lg lg:flex">
       <div className="flex min-w-0 items-center gap-2.5 text-[12px]">
@@ -205,7 +221,20 @@ function DesktopTopBar({ onOpenHelp }: { onOpenHelp: () => void }) {
           </span>
         )}
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-3">
+        <nav aria-label="Legal policies" className="hidden items-center gap-2.5 text-[11.5px] text-muted xl:flex">
+          <Link to="/legal#disclaimer" className="hover:text-ink hover:underline underline-offset-2">
+            Legal Disclaimers
+          </Link>
+          <span className="text-line-strong" aria-hidden>·</span>
+          <Link to="/legal#terms" className="hover:text-ink hover:underline underline-offset-2">
+            Terms of Service
+          </Link>
+          <span className="text-line-strong" aria-hidden>·</span>
+          <Link to="/legal#privacy" className="hover:text-ink hover:underline underline-offset-2">
+            Privacy Policy
+          </Link>
+        </nav>
         <button
           type="button"
           data-tour="top-help"
@@ -261,11 +290,11 @@ function MobileTopBar({ onOpenHelp }: { onOpenHelp: () => void }) {
 }
 
 function MobileTabs() {
-  const { role } = useAuth();
+  const { role, isSuperAdmin } = useAuth();
   const { incidents } = useIncidents();
   // Everything in the main nav but Settings (the avatar in the top bar opens it). Administrators keep
   // Administration, where invites and access codes live — five tabs at most.
-  const items = navFor(role).filter((n) => n.to !== '/account').slice(0, 5);
+  const items = navFor(role, isSuperAdmin).filter((n) => n.to !== '/account' && !n.superAdminOnly).slice(0, 5);
   const openNew = incidents.filter((i) => isOpen(i.status) && i.status === 'active').length;
   return (
     <nav
@@ -352,14 +381,53 @@ export default function AppShell() {
             id="main"
             className={cn(
               'min-h-0 flex-1',
-              fullBleed ? 'overflow-hidden pb-[calc(64px+env(safe-area-inset-bottom))] lg:pb-0' : 'overflow-y-auto pb-[calc(84px+env(safe-area-inset-bottom))] lg:pb-0',
+              fullBleed
+                ? 'flex flex-col overflow-hidden pb-[calc(64px+env(safe-area-inset-bottom))] lg:pb-0'
+                : 'flex flex-col overflow-y-auto pb-[calc(84px+env(safe-area-inset-bottom))] lg:pb-0',
             )}
           >
-            <ErrorBoundary key={location.pathname} label={location.pathname}>
-              <Suspense fallback={<div className="flex h-full items-center justify-center p-10"><Spinner label="Loading…" /></div>}>
-                <Outlet />
-              </Suspense>
-            </ErrorBoundary>
+            <div className={cn(fullBleed ? 'min-h-0 flex-1 overflow-hidden' : 'flex-1')}>
+              <ErrorBoundary key={location.pathname} label={location.pathname}>
+                <Suspense fallback={<div className="flex h-full items-center justify-center p-10"><Spinner label="Loading…" /></div>}>
+                  <Outlet />
+                </Suspense>
+              </ErrorBoundary>
+            </div>
+            <footer
+              className={cn(
+                'flex-shrink-0 border-t border-line bg-surface/80 text-[11.5px] text-subtle',
+                fullBleed ? 'hidden px-5 py-1.5 lg:block' : 'mt-8 px-4 py-4 sm:px-6 lg:px-8',
+              )}
+            >
+              <div
+                className={cn(
+                  'mx-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5',
+                  !fullBleed && 'max-w-[1400px]',
+                )}
+              >
+                <p className="leading-snug">
+                  Invite-only community platform · Not affiliated with any law enforcement or government agency · Not for
+                  emergency use (Call 911).
+                </p>
+                <nav aria-label="Footer legal links" className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <Link to="/legal#disclaimer" className="font-medium text-muted underline-offset-2 hover:text-ink hover:underline">
+                    Legal Disclaimers
+                  </Link>
+                  <span aria-hidden>·</span>
+                  <Link to="/legal#terms" className="font-medium text-muted underline-offset-2 hover:text-ink hover:underline">
+                    Terms of Service
+                  </Link>
+                  <span aria-hidden>·</span>
+                  <Link to="/legal#privacy" className="font-medium text-muted underline-offset-2 hover:text-ink hover:underline">
+                    Privacy Policy
+                  </Link>
+                  <span aria-hidden>·</span>
+                  <Link to="/legal#indemnification" className="font-medium text-muted underline-offset-2 hover:text-ink hover:underline">
+                    Indemnification
+                  </Link>
+                </nav>
+              </div>
+            </footer>
           </main>
         </div>
       </div>

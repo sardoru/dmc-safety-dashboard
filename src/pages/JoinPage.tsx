@@ -107,7 +107,9 @@ export default function JoinPage() {
             <>
               <h1 className="text-3xl font-bold tracking-tight text-ink">Ask to join</h1>
               <p className="mt-2 text-[15px] text-muted">
-                Membership is by invitation. Tell us who you are — an administrator reviews every request.
+                This platform is password-gated and invite-only — exclusively for authorized Downtown Memphis business
+                operators, public-safety officers, and invited city or public agencies. An administrator reviews every
+                request.
               </p>
               <form onSubmit={(e) => void request(e)} className="relative mt-8 space-y-4">
                 {honeypot}
@@ -227,7 +229,19 @@ export default function JoinPage() {
           )}
         </div>
 
-        <p className="text-center text-[12px] text-subtle">Emergency? Call 911. This dashboard does not dispatch emergency services.</p>
+        <div className="space-y-1.5 text-center text-[11.5px] leading-relaxed text-subtle">
+          <p>
+            <span className="font-semibold text-red-600 dark:text-red-400">Emergency? Call 911.</span> Not affiliated
+            with any law enforcement or government agency and not an official dispatch channel.
+          </p>
+          <p>
+            By joining or using this platform, you agree to our{' '}
+            <Link to="/legal" className="font-semibold text-muted underline underline-offset-2 hover:text-ink">
+              Legal Protections, Terms of Use, Privacy Policy &amp; Indemnification
+            </Link>
+            .
+          </p>
+        </div>
       </div>
 
       <div className="relative hidden overflow-hidden bg-brand-night lg:block">

@@ -3,10 +3,19 @@ import { getAdmin } from './supabaseAdmin.js';
 
 export type Role = 'business' | 'officer' | 'admin';
 
+/** Canonical owner account with exclusive Super Admin Audit Log access. */
+export const SUPER_ADMIN_EMAIL = 'sardoru@gmail.com';
+
 export interface AuthedUser {
   id: string;
   email: string | null;
   role: Role;
+  isSuperAdmin?: boolean;
+}
+
+export function isSuperAdminUser(user: Pick<AuthedUser, 'email' | 'role'> | null | undefined): boolean {
+  if (!user) return false;
+  return user.role === 'admin' && (user.email ?? '').trim().toLowerCase() === SUPER_ADMIN_EMAIL;
 }
 
 export function getBearer(req: VercelRequest): string | null {
@@ -36,10 +45,13 @@ export async function getUser(req: VercelRequest): Promise<AuthedUser | null> {
     .eq('id', data.user.id)
     .maybeSingle();
 
+  const email = data.user.email ?? null;
+  const role: Role = (profile?.role as Role) ?? 'business';
   return {
     id: data.user.id,
-    email: data.user.email ?? null,
-    role: (profile?.role as Role) ?? 'business',
+    email,
+    role,
+    isSuperAdmin: role === 'admin' && (email ?? '').trim().toLowerCase() === SUPER_ADMIN_EMAIL,
   };
 }
 
@@ -52,6 +64,16 @@ export async function requireRole(req: VercelRequest, roles: Role[]): Promise<Ro
   const user = await getUser(req);
   if (!user) return { ok: false, status: 401, error: 'Not authenticated' };
   if (!roles.includes(user.role)) return { ok: false, status: 403, error: 'Insufficient permissions' };
+  return { ok: true, user };
+}
+
+/** Strictly require the platform owner account (sardoru@gmail.com) holding the admin role. */
+export async function requireSuperAdmin(req: VercelRequest): Promise<RoleGuardResult> {
+  const user = await getUser(req);
+  if (!user) return { ok: false, status: 401, error: 'Not authenticated' };
+  if (!isSuperAdminUser(user)) {
+    return { ok: false, status: 403, error: 'Super Admin owner access required' };
+  }
   return { ok: true, user };
 }
 

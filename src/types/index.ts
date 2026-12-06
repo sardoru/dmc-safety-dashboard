@@ -37,6 +37,8 @@ export interface Profile {
   email: string | null;
   role: Role;
   display_name: string | null;
+  terms_version?: string | null;
+  terms_accepted_at?: string | null;
 }
 
 export interface OfficerInvite {

@@ -227,7 +227,8 @@ export default function LoginPage() {
             <>
               <h1 className="text-3xl font-bold tracking-tight text-ink">Sign in</h1>
               <p className="mt-2 text-[15px] text-muted">
-                Businesses and public-safety officers sign in with a password, a secure email link, or a passkey.
+                Invite-only access for authorized Downtown Memphis business operators, public-safety officers, and
+                invited city or public agencies. Sign in with a password, email link, or passkey.
               </p>
 
               <form onSubmit={handleSubmit} className="mt-6 space-y-3">
@@ -462,7 +463,31 @@ export default function LoginPage() {
           )}
         </div>
 
-        <p className="text-center text-[12px] text-subtle">Emergency? Call 911. This dashboard does not dispatch emergency services.</p>
+        <div className="space-y-1.5 text-center text-[11.5px] leading-relaxed text-subtle">
+          <p>
+            <span className="font-semibold text-red-600 dark:text-red-400">Emergency? Call 911.</span> Not affiliated
+            with any law enforcement or government agency and not an official dispatch channel.
+          </p>
+          <p>
+            Password-gated, invite-only platform. Continual use means agreeing to our{' '}
+            <Link to="/legal#terms" className="font-semibold text-muted underline underline-offset-2 hover:text-ink">
+              Terms of Use
+            </Link>
+            ,{' '}
+            <Link to="/legal#privacy" className="font-semibold text-muted underline underline-offset-2 hover:text-ink">
+              Privacy Policy
+            </Link>
+            ,{' '}
+            <Link to="/legal#disclaimer" className="font-semibold text-muted underline underline-offset-2 hover:text-ink">
+              Disclaimer
+            </Link>
+            , and{' '}
+            <Link to="/legal#indemnification" className="font-semibold text-muted underline underline-offset-2 hover:text-ink">
+              Indemnification
+            </Link>
+            .
+          </p>
+        </div>
       </div>
 
       {/* Visual */}

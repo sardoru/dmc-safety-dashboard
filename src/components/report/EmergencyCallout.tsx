@@ -17,7 +17,9 @@ export default function EmergencyCallout({ className, loud }: { className?: stri
       <div className="min-w-0 flex-1">
         <p className="text-[14px] font-bold">{loud ? 'Someone may be in danger — call 911 now.' : 'Is anyone in danger right now?'}</p>
         <p className={cn('text-[12px] leading-snug', loud ? 'text-white/85' : 'opacity-80')}>
-          {loud ? 'Then finish this report so downtown officers have the details.' : 'Call 911 first. This dashboard alerts downtown public safety, not emergency dispatch.'}
+          {loud
+            ? 'Then finish this report for community awareness.'
+            : 'Call 911 first. This platform is not affiliated with law enforcement and is not an official dispatch channel.'}
         </p>
       </div>
       <a

@@ -2,7 +2,10 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import type { Session, User } from '@supabase/supabase-js';
 import { supabase, supabaseConfigured, SITE_URL } from '../lib/supabase';
 import { DEMO_PERSONAS } from '../data/demo';
+import { LEGAL_TERMS_VERSION } from '../data/legal';
+import { flushActivities, trackActivity } from '../lib/activityTracker';
 import { clearSignedPhotoUrls } from '../lib/media';
+import { isSuperAdminEmail } from '../lib/superAdmin';
 import type { Profile, Role } from '../types';
 
 interface AuthContextType {
@@ -22,6 +25,13 @@ interface AuthContextType {
   email: string | null;
   isOfficer: boolean;
   isAdmin: boolean;
+  /** True ONLY for the owner Super Admin account (sardoru@gmail.com with admin role; or demo admin). */
+  isSuperAdmin: boolean;
+  /** True when the signed-in account has accepted the current LEGAL_TERMS_VERSION. */
+  termsAccepted: boolean;
+  termsAcceptedAt: string | null;
+  termsVersion: string | null;
+  acceptLegalTerms: () => Promise<void>;
   sendMagicLink: (email: string) => Promise<void>;
   signInWithPassword: (email: string, password: string) => Promise<void>;
   sendPasswordReset: (email: string) => Promise<void>;
@@ -34,18 +44,62 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 const DEMO_ROLE_KEY = 'dt-demo-role';
+const DEMO_LEGAL_PREFIX = 'dt-legal-accepted-';
+
+interface LocalAcceptance {
+  version: string;
+  acceptedAt: string;
+}
+
+function readDemoAcceptance(uid: string | null): LocalAcceptance | null {
+  if (!uid) return null;
+  try {
+    const raw = localStorage.getItem(`${DEMO_LEGAL_PREFIX}${uid}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LocalAcceptance>;
+    if (typeof parsed.version === 'string' && typeof parsed.acceptedAt === 'string') {
+      return { version: parsed.version, acceptedAt: parsed.acceptedAt };
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+  return null;
+}
+
+function writeDemoAcceptance(uid: string, record: LocalAcceptance): void {
+  try {
+    localStorage.setItem(`${DEMO_LEGAL_PREFIX}${uid}`, JSON.stringify(record));
+  } catch {
+    /* private mode */
+  }
+}
+
+function isMissingLegalColumnError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  return (
+    error.code === '42703' ||
+    error.code === 'PGRST204' ||
+    /terms_version|terms_accepted_at/i.test(error.message ?? '')
+  );
+}
 
 /** Resolves null when the row doesn't exist; throws when the read fails. */
 async function fetchProfile(userId: string): Promise<Profile | null> {
   // The handle_new_user trigger creates the profile row; retry briefly in case
   // of a first-login race.
+  let selectCols = 'id, email, role, display_name, terms_version, terms_accepted_at';
   for (let attempt = 0; attempt < 3; attempt++) {
     const { data, error } = await supabase
       .from('profiles')
-      .select('id, email, role, display_name')
+      .select(selectCols)
       .eq('id', userId)
       .maybeSingle();
-    if (data) return data as Profile;
+    if (data) return data as unknown as Profile;
+    // Graceful fallback if deployed before migration 0011_legal_acceptance.sql runs.
+    if (isMissingLegalColumnError(error) && selectCols.includes('terms_version')) {
+      selectCols = 'id, email, role, display_name';
+      continue;
+    }
     if (error && error.code !== 'PGRST116') throw error;
     await new Promise((r) => setTimeout(r, 400));
   }
@@ -53,7 +107,17 @@ async function fetchProfile(userId: string): Promise<Profile | null> {
 }
 
 function sameProfile(a: Profile | null, b: Profile | null): boolean {
-  return a === b || (!!a && !!b && a.id === b.id && a.email === b.email && a.role === b.role && a.display_name === b.display_name);
+  return (
+    a === b ||
+    (!!a &&
+      !!b &&
+      a.id === b.id &&
+      a.email === b.email &&
+      a.role === b.role &&
+      a.display_name === b.display_name &&
+      (a.terms_version ?? null) === (b.terms_version ?? null) &&
+      (a.terms_accepted_at ?? null) === (b.terms_accepted_at ?? null))
+  );
 }
 
 function readDemoRole(): Role | null {
@@ -72,30 +136,51 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // becomes visible, and everything keyed on `user` would reload.
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [profileLoadedFor, setProfileLoadedFor] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(supabaseConfigured);
   const [demoRole, setDemoRoleState] = useState<Role | null>(() => (supabaseConfigured ? null : readDemoRole()));
+  const [localAcceptances, setLocalAcceptances] = useState<Record<string, LocalAcceptance>>({});
   const mounted = useRef(true);
 
   const applySession = useCallback((s: Session | null) => {
     setSession(s);
     const next = s?.user ?? null;
-    setUser((prev) => (prev && next && prev.id === next.id && prev.email === next.email ? prev : next));
+    setUser((prev) => {
+      if (
+        prev &&
+        next &&
+        prev.id === next.id &&
+        prev.email === next.email &&
+        prev.user_metadata?.terms_version === next.user_metadata?.terms_version &&
+        prev.user_metadata?.terms_accepted_at === next.user_metadata?.terms_accepted_at
+      ) {
+        return prev;
+      }
+      return next;
+    });
   }, []);
 
   const loadProfile = useCallback(async (s: Session | null) => {
     const uid = s?.user?.id;
     if (!uid) {
       setProfile(null);
+      setProfileLoadedFor(null);
       return;
     }
     try {
       const p = await fetchProfile(uid);
-      if (mounted.current) setProfile((prev) => (sameProfile(prev, p) ? prev : p));
+      if (mounted.current) {
+        setProfile((prev) => (sameProfile(prev, p) ? prev : p));
+        setProfileLoadedFor(uid);
+      }
     } catch (err) {
       // A failed refresh (e.g. Wi-Fi still waking up) keeps the profile we
       // already have for this account instead of dropping the user's role.
       console.warn('[auth] profile refresh failed', err);
-      if (mounted.current) setProfile((prev) => (prev?.id === uid ? prev : null));
+      if (mounted.current) {
+        setProfile((prev) => (prev?.id === uid ? prev : null));
+        setProfileLoadedFor(uid);
+      }
     }
   }, []);
 
@@ -111,7 +196,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
 
     const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
-      if (event === 'SIGNED_OUT') clearSignedPhotoUrls();
+      if (event === 'SIGNED_OUT') {
+        clearSignedPhotoUrls();
+        setLocalAcceptances({});
+      }
       applySession(s);
       void loadProfile(s);
     });
@@ -148,6 +236,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const updatePassword = useCallback(async (password: string) => {
     const { error } = await supabase.auth.updateUser({ password });
     if (error) throw error;
+    trackActivity({
+      category: 'auth',
+      eventType: 'auth.password_updated',
+      actionLabel: 'Updated account password',
+      targetType: 'auth',
+      targetLabel: 'Password',
+    });
   }, []);
 
   const setDemoRole = useCallback((role: Role | null) => {
@@ -161,12 +256,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
+    trackActivity({
+      category: 'auth',
+      eventType: 'auth.signout',
+      actionLabel: 'Signed out of dashboard',
+      targetType: 'auth',
+      targetLabel: 'Sign out',
+    });
+    await flushActivities(true);
     if (!supabaseConfigured) {
       setDemoRole(null);
       return;
     }
     await supabase.auth.signOut();
     setProfile(null);
+    setProfileLoadedFor(null);
+    setLocalAcceptances({});
   }, [setDemoRole]);
 
   const refreshProfile = useCallback(async () => {
@@ -176,26 +281,133 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const isDemo = !supabaseConfigured;
   const role: Role | null = isDemo ? demoRole : (profile?.role ?? null);
   const persona = isDemo && demoRole ? DEMO_PERSONAS[demoRole] : null;
+  const userId = persona?.id ?? user?.id ?? null;
   const email = persona?.email ?? user?.email ?? null;
   const displayName =
     persona?.name ?? (profile?.display_name || (email ? email.split('@')[0] : '') || 'Account');
+
+  const acceptLegalTerms = useCallback(async () => {
+    const acceptedAt = new Date().toISOString();
+    if (isDemo) {
+      if (!userId) return;
+      const record: LocalAcceptance = { version: LEGAL_TERMS_VERSION, acceptedAt };
+      writeDemoAcceptance(userId, record);
+      setLocalAcceptances((prev) => ({ ...prev, [userId]: record }));
+      trackActivity({
+        category: 'legal',
+        eventType: 'legal.accepted',
+        actionLabel: `Accepted Legal Terms & Privacy Policy (v${LEGAL_TERMS_VERSION})`,
+        targetType: 'legal',
+        targetId: LEGAL_TERMS_VERSION,
+        targetLabel: `Legal Terms v${LEGAL_TERMS_VERSION}`,
+        meta: { version: LEGAL_TERMS_VERSION },
+      });
+      return;
+    }
+    if (!user) throw new Error('You must be signed in to accept the terms.');
+
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 300) : '';
+    let persisted = false;
+    let finalAcceptedAt = acceptedAt;
+    let lastError: unknown = null;
+
+    // 1. Primary durable store: DB RPC (updates profiles + legal_acceptances + audit_log).
+    const { data: rpcData, error: rpcError } = await supabase.rpc('accept_legal_terms', {
+      p_version: LEGAL_TERMS_VERSION,
+      p_user_agent: ua,
+    });
+    if (!rpcError) {
+      persisted = true;
+      if (rpcData && typeof rpcData === 'object' && 'terms_accepted_at' in rpcData) {
+        const ts = (rpcData as { terms_accepted_at?: unknown }).terms_accepted_at;
+        if (typeof ts === 'string' && ts) finalAcceptedAt = ts;
+      }
+    } else {
+      lastError = rpcError;
+      console.warn('[auth] accept_legal_terms rpc failed, falling back to user metadata', rpcError);
+    }
+
+    // 2. Secondary durable store: Supabase Auth user metadata (also keeps acceptance working
+    //    seamlessly if the frontend ships before migration 0011 is applied).
+    const { data: updatedUser, error: metaError } = await supabase.auth.updateUser({
+      data: {
+        terms_version: LEGAL_TERMS_VERSION,
+        terms_accepted_at: finalAcceptedAt,
+      },
+    });
+    if (!metaError) {
+      persisted = true;
+      if (updatedUser.user) setUser(updatedUser.user);
+    } else if (!persisted) {
+      lastError = metaError;
+    }
+
+    if (!persisted) {
+      throw lastError instanceof Error
+        ? lastError
+        : new Error('Could not record your acceptance. Please check your connection and try again.');
+    }
+
+    setLocalAcceptances((prev) => ({
+      ...prev,
+      [user.id]: { version: LEGAL_TERMS_VERSION, acceptedAt: finalAcceptedAt },
+    }));
+    setProfile((prev) =>
+      prev && prev.id === user.id
+        ? { ...prev, terms_version: LEGAL_TERMS_VERSION, terms_accepted_at: finalAcceptedAt }
+        : prev,
+    );
+    trackActivity({
+      category: 'legal',
+      eventType: 'legal.accepted',
+      actionLabel: `Accepted Legal Terms & Privacy Policy (v${LEGAL_TERMS_VERSION})`,
+      targetType: 'legal',
+      targetId: LEGAL_TERMS_VERSION,
+      targetLabel: `Legal Terms v${LEGAL_TERMS_VERSION}`,
+      meta: { version: LEGAL_TERMS_VERSION },
+    });
+  }, [isDemo, user, userId]);
+
+  const demoSaved = isDemo ? (userId ? localAcceptances[userId] ?? readDemoAcceptance(userId) : null) : null;
+  const metaVersion = typeof user?.user_metadata?.terms_version === 'string' ? user.user_metadata.terms_version : null;
+  const metaAcceptedAt =
+    typeof user?.user_metadata?.terms_accepted_at === 'string' ? user.user_metadata.terms_accepted_at : null;
+  const localConnected = !isDemo && user ? localAcceptances[user.id] : null;
+
+  const termsVersion = isDemo
+    ? (demoSaved?.version ?? null)
+    : (localConnected?.version ?? profile?.terms_version ?? metaVersion ?? null);
+  const termsAcceptedAt = isDemo
+    ? (demoSaved?.acceptedAt ?? null)
+    : (localConnected?.acceptedAt ?? profile?.terms_accepted_at ?? metaAcceptedAt ?? null);
+  const termsAccepted = termsVersion === LEGAL_TERMS_VERSION;
+
+  // Hold the loading gate briefly right after a fresh sign-in until the user's
+  // profile row has loaded (unless metadata already proves current acceptance).
+  const authLoading =
+    !isDemo && (loading || (Boolean(session && user) && profileLoadedFor !== user!.id && !termsAccepted));
 
   return (
     <AuthContext.Provider
       value={{
         configured: supabaseConfigured,
         isDemo,
-        loading,
+        loading: authLoading,
         session,
         user,
         profile,
         role,
         signedIn: isDemo ? Boolean(demoRole) : Boolean(session),
-        userId: persona?.id ?? user?.id ?? null,
+        userId,
         displayName,
         email,
         isOfficer: role === 'officer' || role === 'admin',
         isAdmin: role === 'admin',
+        isSuperAdmin: isDemo ? role === 'admin' : role === 'admin' && isSuperAdminEmail(email),
+        termsAccepted,
+        termsAcceptedAt,
+        termsVersion,
+        acceptLegalTerms,
         sendMagicLink,
         signInWithPassword,
         sendPasswordReset,

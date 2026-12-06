@@ -7,6 +7,8 @@ import './index.css';
 import ErrorBoundary from './components/ErrorBoundary';
 import RequireAuth from './components/auth/RequireAuth';
 import RequireRole from './components/auth/RequireRole';
+import RequireSuperAdmin from './components/auth/RequireSuperAdmin';
+import ActivityTrackerBridge from './components/ActivityTrackerBridge';
 import { LoadingScreen } from './components/auth/AuthStates';
 import AppShell from './components/layout/AppShell';
 import HomeGate from './components/auth/HomeGate';
@@ -46,7 +48,9 @@ const OpsCenter = lazy(() => import('./pages/OpsCenter'));
 const BoloBoard = lazy(() => import('./pages/BoloBoard'));
 const Insights = lazy(() => import('./pages/Insights'));
 const AdminPortal = lazy(() => import('./pages/AdminPortal'));
+const SuperAdminAuditPage = lazy(() => import('./pages/SuperAdminAuditPage'));
 const AccountPage = lazy(() => import('./pages/AccountPage'));
+const LegalPage = lazy(() => import('./pages/LegalPage'));
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -54,6 +58,7 @@ createRoot(document.getElementById('root')!).render(
       <BrowserRouter>
         <ThemeProvider>
           <AuthProvider>
+            <ActivityTrackerBridge />
             <ProfileProvider>
               <ToastProvider>
                 <IncidentProvider>
@@ -69,6 +74,10 @@ createRoot(document.getElementById('root')!).render(
                             <Route path="/auth/qr" element={<QrPasskeyApprove />} />
                             <Route path="/join" element={<JoinPage />} />
                             <Route path="/live" element={<LiveMap />} />
+                            <Route path="/legal" element={<LegalPage />} />
+                            <Route path="/terms" element={<Navigate to="/legal#terms" replace />} />
+                            <Route path="/privacy" element={<Navigate to="/legal#privacy" replace />} />
+                            <Route path="/disclaimer" element={<Navigate to="/legal#disclaimer" replace />} />
                             {/* The wall display: a private link (/tv#key=…) for a TV on an office wall. */}
                             <Route path="/tv" element={<WallDisplay />} />
                             <Route
@@ -110,6 +119,14 @@ createRoot(document.getElementById('root')!).render(
                                   <RequireRole roles={['admin']}>
                                     <AdminPortal />
                                   </RequireRole>
+                                }
+                              />
+                              <Route
+                                path="/audit"
+                                element={
+                                  <RequireSuperAdmin>
+                                    <SuperAdminAuditPage />
+                                  </RequireSuperAdmin>
                                 }
                               />
                               <Route path="/account" element={<AccountPage />} />

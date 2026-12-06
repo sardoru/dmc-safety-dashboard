@@ -116,6 +116,9 @@ export default function Landing() {
             <Link to="/live" className="hidden rounded-lg px-3 py-2 text-sm font-medium text-white/80 hover:text-white md:block">
               Live map
             </Link>
+            <Link to="/legal" className="hidden rounded-lg px-3 py-2 text-sm font-medium text-white/80 hover:text-white md:block">
+              Legal
+            </Link>
             <button
               onClick={toggleTheme}
               className="flex h-10 w-10 items-center justify-center rounded-xl text-white/80 hover:bg-white/10 hover:text-white"
@@ -334,7 +337,11 @@ export default function Landing() {
         <div className="grid grid-cols-1 gap-6 rounded-3xl border border-line bg-surface p-6 md:grid-cols-[1fr_1.2fr] md:items-center">
           <div>
             <h2 className="text-xl font-bold text-ink">Listen live</h2>
-            <p className="mt-1 text-sm text-muted">The Memphis Police &amp; Shelby County Sheriff scanner, streamed in the dashboard.</p>
+            <p className="mt-1 text-sm text-muted">
+              Unofficial public-safety scanner stream for community situational awareness. Not an official dispatch
+              channel — transmissions may be delayed or omitted and must not be relied on for personal safety or
+              emergencies.
+            </p>
           </div>
           <PoliceScanner variant="bar" className="rounded-2xl border border-line bg-bg p-3.5" />
         </div>
@@ -345,15 +352,26 @@ export default function Landing() {
           <div className="max-w-sm">
             <Logo />
             <p className="mt-3 text-[13px] leading-relaxed text-muted">
-              A community safety tool for the core of Downtown Memphis. It is not 911 and does not dispatch emergency services.
+              An invite-only, password-gated community safety tool for authorized Downtown Memphis business operators,
+              public-safety officers, and invited city or public agencies. Not affiliated with any law enforcement or
+              government agency, not 911, and not an official dispatch channel.
+            </p>
+            <p className="mt-2 text-[12px] leading-relaxed text-subtle">
+              Continual use of this platform constitutes agreement to all{' '}
+              <Link to="/legal" className="font-medium text-muted underline underline-offset-2 hover:text-ink">
+                Terms of Use, Privacy Policy, Disclaimers &amp; Indemnification
+              </Link>
+              .
             </p>
           </div>
-          <div className="grid grid-cols-2 gap-8 text-[13px]">
+          <div className="grid grid-cols-2 gap-8 text-[13px] sm:grid-cols-3">
             <div>
               <p className="mb-2 font-semibold text-ink">Emergency</p>
               <ul className="space-y-1.5 text-muted">
                 <li>
-                  <a href="tel:911" className="hover:text-ink">911 — police, fire, EMS</a>
+                  <a href="tel:911" className="font-semibold text-red-600 hover:underline dark:text-red-400">
+                    911 — police, fire, EMS
+                  </a>
                 </li>
                 <li>
                   <a href="tel:+19015452677" className="hover:text-ink">MPD non-emergency · (901) 545-2677</a>
@@ -409,9 +427,51 @@ export default function Landing() {
                 )}
               </ul>
             </div>
+            <div>
+              <p className="mb-2 font-semibold text-ink">Legal &amp; Protections</p>
+              <ul className="space-y-1.5 text-muted">
+                <li>
+                  <Link to="/legal#disclaimer" className="hover:text-ink">Legal Disclaimers</Link>
+                </li>
+                <li>
+                  <Link to="/legal#terms" className="hover:text-ink">Terms of Service</Link>
+                </li>
+                <li>
+                  <Link to="/legal#privacy" className="hover:text-ink">Privacy Policy</Link>
+                </li>
+                <li>
+                  <Link to="/legal#indemnification" className="hover:text-ink">Indemnification &amp; Liability</Link>
+                </li>
+                <li>
+                  <Link to="/legal" className="hover:text-ink">Full Legal Protections</Link>
+                </li>
+              </ul>
+            </div>
           </div>
         </div>
-        <p className={cn('border-t border-line py-4 text-center text-[12px] text-subtle')}>Core Downtown Memphis Safety Dashboard · Memphis, TN</p>
+        <div className={cn('border-t border-line px-4 py-4 text-center text-[12px] text-subtle')}>
+          <p>
+            Core Downtown Memphis Safety Dashboard · Memphis, TN · Not affiliated with any law enforcement or government
+            agency · Not for emergency use (Call 911)
+          </p>
+          <p className="mt-1.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[12px]">
+            <Link to="/legal#disclaimer" className="font-medium text-muted underline-offset-2 hover:text-ink hover:underline">
+              Legal Disclaimers
+            </Link>
+            <span aria-hidden>·</span>
+            <Link to="/legal#terms" className="font-medium text-muted underline-offset-2 hover:text-ink hover:underline">
+              Terms of Service
+            </Link>
+            <span aria-hidden>·</span>
+            <Link to="/legal#privacy" className="font-medium text-muted underline-offset-2 hover:text-ink hover:underline">
+              Privacy Policy
+            </Link>
+            <span aria-hidden>·</span>
+            <Link to="/legal#indemnification" className="font-medium text-muted underline-offset-2 hover:text-ink hover:underline">
+              Indemnification
+            </Link>
+          </p>
+        </div>
       </footer>
     </div>
   );

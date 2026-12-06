@@ -60,6 +60,8 @@ const USERS: Record<string, { id: string; email: string; role: string }> = {
   'tok-biz': { id: '11111111-1111-1111-1111-111111111111', email: 'owner@shop.test', role: 'business' },
   'tok-off': { id: '22222222-2222-2222-2222-222222222222', email: 'officer@dt.test', role: 'officer' },
   'tok-adm': { id: '33333333-3333-3333-3333-333333333333', email: 'admin@dt.test', role: 'admin' },
+  'tok-owner': { id: '99999999-9999-9999-9999-999999999999', email: 'Sardoru@gmail.com', role: 'admin' },
+  'tok-owner-biz': { id: '88888888-8888-8888-8888-888888888888', email: 'sardoru@gmail.com', role: 'business' },
   // An account made by an invite link that was never opened.
   'tok-inv': { id: '77777777-7777-7777-7777-777777777777', email: 'invitee@shop.test', role: 'business' },
 };
@@ -147,8 +149,8 @@ class MockRes {
   get data() { try { return JSON.parse(this.text); } catch { return this.text; } }
 }
 
-function req(method: string, token: string | null, body?: unknown) {
-  return { method, headers: token ? { authorization: `Bearer ${token}` } : {}, body, query: {} } as never;
+function req(method: string, token: string | null, body?: unknown, query: Record<string, string> = {}) {
+  return { method, headers: token ? { authorization: `Bearer ${token}` } : {}, body, query } as never;
 }
 
 let pass = 0;
@@ -158,10 +160,10 @@ function check(name: string, cond: unknown, detail?: unknown) {
   else { fail++; console.log(`  ✗ ${name}`, detail === undefined ? '' : JSON.stringify(detail).slice(0, 400)); }
 }
 
-async function run(mod: string, method: string, token: string | null, body?: unknown) {
+async function run(mod: string, method: string, token: string | null, body?: unknown, query: Record<string, string> = {}) {
   const h = (await import(pathToFileURL(resolve(ROOT, mod)).href)).default as (q: never, s: never) => Promise<void>;
   const res = new MockRes();
-  await h(req(method, token, body), res as never);
+  await h(req(method, token, body, query), res as never);
   return res;
 }
 
@@ -1340,6 +1342,7 @@ async function main() {
   await dmcBoundsChecks();
   await voiceToolAndAutoIngestChecks();
   await passkeyQrChecks();
+  await superAdminAuditChecks();
 
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
@@ -3043,6 +3046,160 @@ async function passkeyQrChecks() {
   delete process.env.SITE_URL;
   delete process.env.RP_ID;
   delete process.env.RP_ORIGIN;
+}
+
+async function superAdminAuditChecks() {
+  console.log('super admin owner audit log (sardoru@gmail.com)');
+
+  const storedLogs: Record<string, unknown>[] = [];
+  upstream = (url, init) => {
+    const method = (init.method ?? 'GET').toUpperCase();
+    if (url.startsWith('https://fake.supabase.co/rest/v1/user_activity_logs')) {
+      if (method === 'POST') {
+        const body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body;
+        const batch = Array.isArray(body) ? body : [body];
+        for (const item of batch) {
+          storedLogs.unshift({
+            id: `act-${storedLogs.length + 1}`,
+            created_at: (item as Record<string, unknown>).created_at ?? new Date().toISOString(),
+            ...(item as Record<string, unknown>),
+          });
+        }
+        return json(201, []);
+      }
+      if (method === 'GET') {
+        return json(200, storedLogs);
+      }
+    }
+    return null;
+  };
+
+  // 1. POST /api/activity guards + identity binding + secret redaction
+  let r = await run('api/activity.ts', 'POST', null, { events: [{ category: 'click', eventType: 'ui.click', actionLabel: 'Clicked test' }] });
+  check('POST /api/activity unauthenticated → 401', r.statusCode === 401, r.data);
+
+  r = await run('api/activity.ts', 'POST', 'tok-biz', { events: [] });
+  check('POST /api/activity empty events → 400', r.statusCode === 400, r.data);
+
+  r = await run('api/activity.ts', 'POST', 'tok-biz', {
+    events: [
+      {
+        sessionId: 'sess-biz-1',
+        category: 'click',
+        eventType: 'ui.click',
+        actionLabel: 'Clicked "Report an incident"',
+        path: '/home',
+        targetType: 'button',
+        targetLabel: 'Report an incident',
+        meta: { tag: 'button', password: 'secret-value', apiKey: 'sk-123', safeFlag: true },
+      },
+      {
+        sessionId: 'sess-biz-1',
+        category: 'submission',
+        eventType: 'form.submit',
+        actionLabel: '=CMD("danger") submitted incident form',
+        path: '/report',
+        targetType: 'form',
+        targetLabel: 'Incident form',
+        meta: { fields: ['category', 'address'] },
+      },
+    ],
+  });
+  check(
+    'POST /api/activity stores batch bound to verified JWT user and strips sensitive keys',
+    r.statusCode === 200 &&
+      r.data.stored === 2 &&
+      storedLogs.length === 2 &&
+      storedLogs.every((row) => row.user_id === USERS['tok-biz'].id && row.user_email === 'owner@shop.test' && row.user_role === 'business') &&
+      !('password' in ((storedLogs[1].meta as Record<string, unknown>) ?? {})) &&
+      !('apiKey' in ((storedLogs[1].meta as Record<string, unknown>) ?? {})) &&
+      (storedLogs[1].meta as Record<string, unknown>)?.safeFlag === true,
+    { s: r.statusCode, d: r.data, storedLogs },
+  );
+
+  // Officer event too so we have multi-user logs
+  await run('api/activity.ts', 'POST', 'tok-off', {
+    events: [
+      {
+        sessionId: 'sess-off-1',
+        category: 'scanner',
+        eventType: 'scanner.play',
+        actionLabel: 'Started live Memphis PD scanner',
+        path: '/ops',
+        targetType: 'scanner',
+        targetId: '215',
+      },
+    ],
+  });
+
+  // 2. GET /api/admin/audit-log strict owner-only access control
+  r = await run('api/admin/audit-log.ts', 'GET', null);
+  check('GET /api/admin/audit-log unauthenticated → 401', r.statusCode === 401, r.data);
+
+  r = await run('api/admin/audit-log.ts', 'GET', 'tok-biz');
+  check('GET /api/admin/audit-log business → 403', r.statusCode === 403, r.data);
+
+  r = await run('api/admin/audit-log.ts', 'GET', 'tok-off');
+  check('GET /api/admin/audit-log officer → 403', r.statusCode === 403, r.data);
+
+  r = await run('api/admin/audit-log.ts', 'GET', 'tok-adm');
+  check('GET /api/admin/audit-log non-owner admin (admin@dt.test) → 403', r.statusCode === 403, r.data);
+
+  r = await run('api/admin/audit-log.ts', 'GET', 'tok-owner-biz');
+  check('GET /api/admin/audit-log sardoru@gmail.com without admin role → 403', r.statusCode === 403, r.data);
+
+  // 3. Owner Super Admin (Sardoru@gmail.com + admin) gets full visibility & rollups
+  r = await run('api/admin/audit-log.ts', 'GET', 'tok-owner', undefined, { hours: 'all' });
+  check(
+    'GET /api/admin/audit-log Sardoru@gmail.com (admin) → 200 with all users, summary & entries',
+    r.statusCode === 200 &&
+      r.data.total === 3 &&
+      r.data.summary?.clicks === 1 &&
+      r.data.summary?.submissions === 1 &&
+      r.data.summary?.uniqueUsers === 2 &&
+      Array.isArray(r.data.users) &&
+      r.data.users.length === 2,
+    r.data,
+  );
+
+  // 4. Filtering by user, category, sessionId, search
+  r = await run('api/admin/audit-log.ts', 'GET', 'tok-owner', undefined, { user: 'owner@shop.test', hours: 'all' });
+  check('filter by user email isolates only that user’s events', r.statusCode === 200 && r.data.total === 2, r.data);
+
+  r = await run('api/admin/audit-log.ts', 'GET', 'tok-owner', undefined, { category: 'scanner', hours: 'all' });
+  check('filter by category isolates scanner events', r.statusCode === 200 && r.data.total === 1 && r.data.entries[0]?.user_email === 'officer@dt.test', r.data);
+
+  r = await run('api/admin/audit-log.ts', 'GET', 'tok-owner', undefined, { sessionId: 'sess-biz-1', hours: 'all' });
+  check('filter by sessionId traces full session', r.statusCode === 200 && r.data.total === 2, r.data);
+
+  r = await run('api/admin/audit-log.ts', 'GET', 'tok-owner', undefined, { search: 'Memphis PD', hours: 'all' });
+  check('free-text search matches action_label', r.statusCode === 200 && r.data.total === 1, r.data);
+
+  // 5. CSV export neutralizes spreadsheet formula injection
+  r = await run('api/admin/audit-log.ts', 'GET', 'tok-owner', undefined, { format: 'csv', hours: 'all' });
+  const csvText = r.text;
+  check(
+    'CSV export returns text/csv and neutralizes formula-prefix cells',
+    r.statusCode === 200 &&
+      String(r.headers['content-type'] ?? '').includes('text/csv') &&
+      csvText.includes('timestamp,user_name,user_email') &&
+      csvText.includes("'=CMD"),
+    { s: r.statusCode, ct: r.headers['content-type'], sample: csvText.slice(0, 260) },
+  );
+
+  // 6. Migration 0012 structural verification
+  const mig0012 = readFileSync(new URL('../supabase/migrations/0012_super_admin_audit_log.sql', import.meta.url), 'utf8');
+  check(
+    '0012_super_admin_audit_log.sql defines is_super_admin() for sardoru@gmail.com, RLS, and DB triggers',
+    /create or replace function public\.is_super_admin\(\)/.test(mig0012) &&
+      /sardoru@gmail\.com/.test(mig0012) &&
+      /create table if not exists public\.user_activity_logs/.test(mig0012) &&
+      /using \(public\.is_super_admin\(\)\)/.test(mig0012) &&
+      /trg_z_activity_reports/.test(mig0012) &&
+      /trg_z_activity_audit_mirror/.test(mig0012),
+  );
+
+  upstream = () => null;
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

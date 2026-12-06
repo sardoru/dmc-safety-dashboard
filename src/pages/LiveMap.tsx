@@ -338,14 +338,19 @@ export default function LiveMap() {
         )}
       </main>
 
-      <footer className="border-t border-line px-4 py-5 text-center text-[12px] text-subtle sm:px-6">
-        Core Downtown Memphis · a self-regulated safety dashboard ·{' '}
+      <footer className="border-t border-line px-4 py-5 text-center text-[12px] leading-relaxed text-subtle sm:px-6">
+        Core Downtown Memphis · unofficial community safety dashboard · not affiliated with any law enforcement or
+        government agency · not for emergency use (call 911) ·{' '}
         <Link to="/welcome" className="font-medium text-muted hover:text-ink">
           About
         </Link>{' '}
         ·{' '}
         <Link to="/join" className="font-medium text-muted hover:text-ink">
           Join the network
+        </Link>{' '}
+        ·{' '}
+        <Link to="/legal" className="font-medium text-muted hover:text-ink">
+          Legal, Terms &amp; Privacy
         </Link>
       </footer>
     </div>

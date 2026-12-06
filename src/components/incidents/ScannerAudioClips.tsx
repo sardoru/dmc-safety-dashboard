@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { LoaderCircle, Pause, Play, RadioTower, Square, Volume2, VolumeX } from 'lucide-react';
 import type { Incident } from '../../types';
 import { apiFetch } from '../../lib/api';
@@ -236,6 +237,13 @@ export default function ScannerAudioClips({ incident, isDemo }: { incident: Inci
           <ClipPlayer key={clip.id} clip={clip} index={idx} total={clips.length} />
         ))}
       </div>
+      <p className="mt-2.5 text-[11px] leading-snug text-subtle">
+        Unofficial, unvetted scanner audio for situational awareness only — not an official dispatch channel and not for
+        emergency use or personal safety.{' '}
+        <Link to="/legal#disclaimer" className="font-semibold text-muted underline underline-offset-2 hover:text-ink">
+          Disclaimer &amp; Terms
+        </Link>
+      </p>
     </section>
   );
 }

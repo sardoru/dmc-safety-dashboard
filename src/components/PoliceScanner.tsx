@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { LoaderCircle, Play, RadioTower, RefreshCw, Square, Volume2, VolumeX } from 'lucide-react';
+import { trackActivity } from '../lib/activityTracker';
 import { cn } from '../lib/format';
 
 const FEED_ID = (import.meta.env.VITE_BROADCASTIFY_FEED_ID as string) || '215';
@@ -30,6 +32,16 @@ export default function PoliceScanner({ variant = 'card', className }: { variant
       el.removeAttribute('src');
       el.load();
     }
+    if (playing) {
+      trackActivity({
+        category: 'scanner',
+        eventType: 'scanner.stop',
+        actionLabel: `Stopped live Memphis PD scanner (#${FEED_ID})`,
+        targetType: 'scanner',
+        targetId: FEED_ID,
+        targetLabel: `Memphis PD scanner #${FEED_ID}`,
+      });
+    }
     setPlaying(false);
     setLoading(false);
   };
@@ -46,6 +58,14 @@ export default function PoliceScanner({ variant = 'card', className }: { variant
       el.volume = muted ? 0 : volume;
       await el.play();
       setPlaying(true);
+      trackActivity({
+        category: 'scanner',
+        eventType: 'scanner.play',
+        actionLabel: `Started live Memphis PD scanner (#${FEED_ID})`,
+        targetType: 'scanner',
+        targetId: FEED_ID,
+        targetLabel: `Memphis PD scanner #${FEED_ID}`,
+      });
     } catch {
       setFailed(true);
       setPlaying(false);
@@ -147,6 +167,14 @@ export default function PoliceScanner({ variant = 'card', className }: { variant
           {Math.round((muted ? 0 : volume) * 100)}%
         </span>
       </div>
+
+      <p className="mt-2.5 border-t border-line/70 pt-2 text-[11px] leading-snug text-subtle">
+        Unofficial, unvetted scanner audio — transmissions may be delayed or omitted. Not for emergency use or personal
+        safety (call 911). Personal, non-commercial monitoring only.{' '}
+        <Link to="/legal#disclaimer" className="font-semibold text-muted underline underline-offset-2 hover:text-ink">
+          Legal &amp; Disclaimer
+        </Link>
+      </p>
 
       <audio
         ref={audioRef}

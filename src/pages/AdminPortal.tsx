@@ -1,15 +1,17 @@
 import { useEffect, useMemo, type ReactNode } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
-import { Activity, Building2, History, Hourglass, Server, Ticket, TriangleAlert, Users } from 'lucide-react';
+import { Activity, Building2, Crown, History, Hourglass, Scale, Server, Ticket, TriangleAlert, Users } from 'lucide-react';
 import AccessPanel from '../components/admin/AccessPanel';
 import ActivityPanel from '../components/admin/ActivityPanel';
 import BusinessDirectory from '../components/admin/BusinessDirectory';
+import SuperAdminAuditPanel from '../components/admin/SuperAdminAuditPanel';
 import SystemPanel from '../components/admin/SystemPanel';
 import TeamPanel from '../components/admin/TeamPanel';
 import { countIssues, systemHealth } from '../components/admin/systemHealth';
 import { useLiveSessionStatus } from '../components/admin/useLiveSessionStatus';
 import { useTeam } from '../components/admin/useTeam';
 import PageHeader, { PageContainer } from '../components/layout/PageHeader';
+import { ButtonLink } from '../components/ui/Button';
 import { Segmented } from '../components/ui/Form';
 import { Stat } from '../components/ui/Misc';
 import { useAuth } from '../context/AuthContext';
@@ -21,24 +23,26 @@ import { useNow } from '../hooks/useNow';
 import { plural } from '../lib/format';
 import { isOpen } from '../lib/taxonomy';
 
-type Tab = 'team' | 'access' | 'businesses' | 'activity' | 'system';
+type Tab = 'team' | 'access' | 'businesses' | 'activity' | 'super-audit' | 'system';
 
 const TAB_LABEL: Record<Tab, string> = {
   team: 'Team',
   access: 'Access',
   businesses: 'Businesses',
   activity: 'Activity',
+  'super-audit': 'Owner Audit',
   system: 'System',
 };
 
-function parseTab(value: string | null): Tab {
+function parseTab(value: string | null, isSuperAdmin: boolean): Tab {
+  if (value === 'super-audit' && isSuperAdmin) return 'super-audit';
   return value === 'access' || value === 'businesses' || value === 'activity' || value === 'system' ? value : 'team';
 }
 
 const DAY_MS = 86_400_000;
 
 export default function AdminPortal() {
-  const { isDemo, userId, email } = useAuth();
+  const { isDemo, userId, email, isSuperAdmin } = useAuth();
   const { incidents, caps } = useIncidents();
   const { info } = useVoice();
   const { wsStatus, isLive } = useRadio();
@@ -48,7 +52,7 @@ export default function AdminPortal() {
   const now = useNow();
 
   const [params, setParams] = useSearchParams();
-  const tab = parseTab(params.get('tab'));
+  const tab = parseTab(params.get('tab'), isSuperAdmin);
   const setTab = (next: Tab) => setParams(next === 'team' ? {} : { tab: next }, { replace: true });
 
   // /admin#invite ("Invite someone" on the Settings page, phones): the Team tab is the default; bring its
@@ -98,6 +102,15 @@ export default function AdminPortal() {
       label: TAB_LABEL.activity,
       icon: <History className="hidden h-3.5 w-3.5 sm:block" aria-hidden />,
     },
+    ...(isSuperAdmin
+      ? [
+          {
+            value: 'super-audit' as const,
+            label: TAB_LABEL['super-audit'],
+            icon: <Crown className="hidden h-3.5 w-3.5 text-accent-strong sm:block" aria-hidden />,
+          },
+        ]
+      : []),
     {
       value: 'system',
       label: (
@@ -121,6 +134,11 @@ export default function AdminPortal() {
         eyebrow="Administration"
         title="Team, access & system"
         description="Invite businesses, officers and administrators, hand out access codes, approve requests to join, review member businesses and check every integration."
+        actions={
+          <ButtonLink to="/legal" variant="secondary" size="sm" icon={<Scale className="h-4 w-4 text-accent-strong" />}>
+            Legal, Terms &amp; Privacy
+          </ButtonLink>
+        }
       />
 
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -174,6 +192,7 @@ export default function AdminPortal() {
         {tab === 'access' && <AccessPanel />}
         {tab === 'businesses' && <BusinessDirectory businesses={businesses} />}
         {tab === 'activity' && <ActivityPanel />}
+        {tab === 'super-audit' && isSuperAdmin && <SuperAdminAuditPanel />}
         {tab === 'system' && <SystemPanel health={health} live={live} />}
       </div>
     </PageContainer>
