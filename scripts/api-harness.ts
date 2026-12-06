@@ -691,11 +691,13 @@ async function main() {
   calls.length = 0; links.length = 0; mails.length = 0;
   r = await run('api/join.ts', 'POST', null, { action: 'redeem', code: ' abcd-efgh ', email: ' New3@Shop.test ' });
   const rpcCall = calls.find((c) => c.url.includes('/rpc/redeem_access_code'));
-  check('new address → invite link + "Finish joining" email', r.statusCode === 200 && links.at(-1)?.type === 'invite' && /Finish joining/.test(mails.at(-1)?.subject ?? ''), { r: r.data, links, s: mails.at(-1)?.subject });
+  const inviteMail1 = mails.find((m) => m.to === 'new3@shop.test');
+  const ownerAlert1 = mails.find((m) => m.to === 'sardoru@gmail.com');
+  check('new address → invite link + "Finish joining" email + owner signup alert', r.statusCode === 200 && links.at(-1)?.type === 'invite' && /Finish joining/.test(inviteMail1?.subject ?? '') && /New user signed up/.test(ownerAlert1?.subject ?? ''), { r: r.data, links, s: inviteMail1?.subject, owner: ownerAlert1?.subject });
   check('code upper-cased, email normalized for the database', JSON.stringify(rpcCall?.body) === JSON.stringify({ p_code: 'ABCD-EFGH', p_email: 'new3@shop.test' }), rpcCall?.body);
-  check('email links to /auth/callback?token_hash=…&type=invite', (mails.at(-1)?.text ?? '').includes('https://www.901safety.com/auth/callback?token_hash=ht_invite&type=invite'), mails.at(-1)?.text?.slice(0, 300));
+  check('email links to /auth/callback?token_hash=…&type=invite', (inviteMail1?.text ?? '').includes('https://www.901safety.com/auth/callback?token_hash=ht_invite&type=invite'), inviteMail1?.text?.slice(0, 300));
   check('response never says whether the address had an account', JSON.stringify(Object.keys(r.data).sort()) === JSON.stringify(['ok', 'role']), r.data);
-  check('code email: business guide, names the code, links all three films', mails.at(-1)?.subject === 'Finish joining the Downtown Memphis safety network' && (mails.at(-1)?.text ?? '').includes('Your access code ABCD-EFGH is accepted') && (mails.at(-1)?.text ?? '').includes('Register your storefront') && ['/how-it-works', '/how-to-report', '/how-to-join'].every((p) => (mails.at(-1)?.html ?? '').includes(`https://www.901safety.com${p}`)), { s: mails.at(-1)?.subject, t: mails.at(-1)?.text?.slice(0, 300) });
+  check('code email: business guide, names the code, links all three films', inviteMail1?.subject === 'Finish joining the Downtown Memphis safety network' && (inviteMail1?.text ?? '').includes('Your access code ABCD-EFGH is accepted') && (inviteMail1?.text ?? '').includes('Register your storefront') && ['/how-it-works', '/how-to-report', '/how-to-join'].every((p) => (inviteMail1?.html ?? '').includes(`https://www.901safety.com${p}`)), { s: inviteMail1?.subject, t: inviteMail1?.text?.slice(0, 300) });
 
   rpcAnswer = { ok: true, repeat: false, role: 'officer', outcome: 'upgraded', existing: true };
   PROFILE_ROLE['owner@shop.test'] = 'officer'; // what the code just did
@@ -716,7 +718,8 @@ async function main() {
   pendingInvite = { id: '88888888-8888-8888-8888-888888888888', role: 'officer' };
   r = await run('api/join.ts', 'POST', null, { action: 'redeem', code: 'ABCD-EFGH', email: 'k.price@dt.test' });
   pendingInvite = null;
-  check('new address whose open invite is higher than the code → the invite’s role in the email', r.statusCode === 200 && links.at(-1)?.type === 'invite' && mails.at(-1)?.subject === 'Finish joining as a Public Safety officer — Core Downtown Memphis Safety Dashboard', mails.at(-1)?.subject);
+  const inviteMail2 = mails.find((m) => m.to === 'k.price@dt.test');
+  check('new address whose open invite is higher than the code → the invite’s role in the email', r.statusCode === 200 && links.at(-1)?.type === 'invite' && inviteMail2?.subject === 'Finish joining as a Public Safety officer — Core Downtown Memphis Safety Dashboard', inviteMail2?.subject);
 
   rpcAnswer = { ok: true, repeat: true, role: 'business', outcome: 'invited', existing: true };
   r = await run('api/join.ts', 'POST', null, { action: 'redeem', code: 'ABCD-EFGH', email: 'invitee@shop.test' });
@@ -1343,6 +1346,7 @@ async function main() {
   await voiceToolAndAutoIngestChecks();
   await passkeyQrChecks();
   await superAdminAuditChecks();
+  await superAdminNotificationsAndLegalStoreChecks();
 
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
@@ -3199,6 +3203,215 @@ async function superAdminAuditChecks() {
       /trg_z_activity_audit_mirror/.test(mig0012),
   );
 
+  upstream = () => null;
+}
+
+async function superAdminNotificationsAndLegalStoreChecks() {
+  console.log('super admin signup notifications & stored legal agreements');
+
+  const storedVersions: Record<string, unknown>[] = [];
+  const storedAcceptances: Record<string, unknown>[] = [];
+  const storedNotifs: Record<string, unknown>[] = [
+    {
+      id: 'aaaa1111-1111-1111-1111-111111111111',
+      kind: 'user.signup',
+      dedupe_key: 'signup:11111111-1111-1111-1111-111111111111',
+      subject_user_id: USERS['tok-biz'].id,
+      subject_email: 'owner@shop.test',
+      subject_name: 'Shop Owner',
+      subject_role: 'business',
+      title: 'New user signed up: owner@shop.test',
+      body: 'Shop Owner (owner@shop.test) joined as business via code.',
+      meta: { joined_via: 'code' },
+      email_sent_at: null,
+      read_at: null,
+      created_at: new Date().toISOString(),
+    },
+  ];
+  const sentEmails: { to: string; subject: string; text: string }[] = [];
+
+  process.env.RESEND_API_KEY = 're_test_super_notify';
+  upstream = (url, init) => {
+    const method = (init.method ?? 'GET').toUpperCase();
+    const rawBody = typeof init.body === 'string' ? JSON.parse(init.body) : init.body;
+
+    if (url.startsWith('https://api.resend.com/emails')) {
+      const b = rawBody as { to?: string | string[]; subject?: string; text?: string };
+      sentEmails.push({
+        to: Array.isArray(b.to) ? b.to[0] : String(b.to ?? ''),
+        subject: String(b.subject ?? ''),
+        text: String(b.text ?? ''),
+      });
+      return json(200, { id: `re_id_${sentEmails.length}` });
+    }
+    if (url.startsWith('https://fake.supabase.co/rest/v1/legal_agreement_versions')) {
+      if (method === 'POST') {
+        const items = Array.isArray(rawBody) ? rawBody : [rawBody];
+        for (const item of items) {
+          if (!storedVersions.some((v) => v.version === (item as Record<string, unknown>).version)) {
+            storedVersions.unshift({ created_at: new Date().toISOString(), ...(item as Record<string, unknown>) });
+          }
+        }
+        return json(201, []);
+      }
+      return json(200, storedVersions);
+    }
+    if (url.startsWith('https://fake.supabase.co/rest/v1/legal_acceptances')) {
+      if (method === 'POST') {
+        const items = Array.isArray(rawBody) ? rawBody : [rawBody];
+        for (const item of items) {
+          storedAcceptances.unshift({ id: `acc-${storedAcceptances.length + 1}`, ...(item as Record<string, unknown>) });
+        }
+        return json(201, []);
+      }
+      return json(200, storedAcceptances);
+    }
+    if (url.startsWith('https://fake.supabase.co/rest/v1/super_admin_notifications')) {
+      if (method === 'POST') {
+        const items = Array.isArray(rawBody) ? rawBody : [rawBody];
+        const created: Record<string, unknown>[] = [];
+        for (const item of items) {
+          const rec = {
+            id: `bbbb2222-2222-2222-2222-22222222222${storedNotifs.length}`,
+            email_sent_at: null,
+            read_at: null,
+            created_at: new Date().toISOString(),
+            ...(item as Record<string, unknown>),
+          };
+          storedNotifs.unshift(rec);
+          created.push(rec);
+        }
+        const single = (init.headers as Record<string, string>)?.accept?.includes('vnd.pgrst.object');
+        return json(201, single ? created[0] : created);
+      }
+      if (method === 'PATCH') {
+        const patch = rawBody as Record<string, unknown>;
+        if (url.includes('id=eq.')) {
+          const targetId = decodeURIComponent(url.split('id=eq.')[1].split('&')[0]);
+          for (const n of storedNotifs) {
+            if (n.id === targetId) Object.assign(n, patch);
+          }
+        } else if (url.includes('read_at=is.null')) {
+          for (const n of storedNotifs) {
+            if (!n.read_at) Object.assign(n, patch);
+          }
+        }
+        return json(200, []);
+      }
+      if (url.includes('dedupe_key=eq.')) {
+        const key = decodeURIComponent(url.split('dedupe_key=eq.')[1].split('&')[0]);
+        const found = storedNotifs.find((n) => n.dedupe_key === key) ?? null;
+        return json(200, found);
+      }
+      if (url.includes('email_sent_at=is.null')) {
+        return json(200, storedNotifs.filter((n) => !n.email_sent_at));
+      }
+      return json(200, storedNotifs);
+    }
+    if (url.startsWith('https://fake.supabase.co/rest/v1/audit_log') && method === 'POST') {
+      return json(201, []);
+    }
+    if (url.startsWith('https://fake.supabase.co/rest/v1/profiles') && method === 'PATCH') {
+      return json(200, []);
+    }
+    return null;
+  };
+
+  // 1. POST /api/legal/accept
+  let r = await run('api/legal/accept.ts', 'POST', null, { version: '2026-12-05' });
+  check('POST /api/legal/accept unauthenticated → 401', r.statusCode === 401, r.data);
+
+  r = await run('api/legal/accept.ts', 'POST', 'tok-biz', { version: '' });
+  check('POST /api/legal/accept blank version → 400', r.statusCode === 400, r.data);
+
+  r = await run('api/legal/accept.ts', 'POST', 'tok-biz', {
+    version: '2026-12-05',
+    effectiveDate: 'December 5, 2026',
+    title: 'DMC Legal Protections',
+    acknowledgments: ['emergency_non_affiliation_scanner', 'terms_privacy_indemnification_continual_use'],
+    agreementSnapshot: { version: '2026-12-05', sections: [{ id: 'terms', title: 'Terms of Use' }] },
+  });
+  check(
+    'POST /api/legal/accept archives version with SHA-256, stores acceptance, and emails sardoru@gmail.com',
+    r.statusCode === 200 &&
+      r.data.ok === true &&
+      typeof r.data.agreement_sha256 === 'string' &&
+      r.data.agreement_sha256.length === 64 &&
+      storedVersions.length === 1 &&
+      storedAcceptances.length === 1 &&
+      sentEmails.some((m) => m.to === 'sardoru@gmail.com' && /Legal agreement signed/.test(m.subject)),
+    { s: r.statusCode, d: r.data, v: storedVersions.length, a: storedAcceptances.length, sentEmails },
+  );
+
+  // 2. GET /api/admin/legal-agreements
+  r = await run('api/admin/legal-agreements.ts', 'GET', null);
+  check('GET /api/admin/legal-agreements unauthenticated → 401', r.statusCode === 401, r.data);
+
+  r = await run('api/admin/legal-agreements.ts', 'GET', 'tok-biz');
+  check('GET /api/admin/legal-agreements business → 403', r.statusCode === 403, r.data);
+
+  r = await run('api/admin/legal-agreements.ts', 'GET', 'tok-adm');
+  check(
+    'GET /api/admin/legal-agreements admin → 200 with acceptances, archived versions & summary',
+    r.statusCode === 200 &&
+      Array.isArray(r.data.acceptances) &&
+      r.data.acceptances.length === 1 &&
+      Array.isArray(r.data.versions) &&
+      r.data.versions.length === 1 &&
+      r.data.summary?.totalRecords === 1,
+    r.data,
+  );
+
+  r = await run('api/admin/legal-agreements.ts', 'GET', 'tok-adm', undefined, { format: 'csv' });
+  check(
+    'GET /api/admin/legal-agreements?format=csv exports signed ledger CSV',
+    r.statusCode === 200 &&
+      String(r.headers['content-type'] ?? '').includes('text/csv') &&
+      r.text.includes('accepted_at,display_name,email') &&
+      r.text.includes('owner@shop.test'),
+    { s: r.statusCode, ct: r.headers['content-type'], text: r.text.slice(0, 200) },
+  );
+
+  // 3. GET & POST /api/admin/notifications (STRICTLY sardoru@gmail.com owner only)
+  r = await run('api/admin/notifications.ts', 'GET', null);
+  check('GET /api/admin/notifications unauthenticated → 401', r.statusCode === 401, r.data);
+
+  r = await run('api/admin/notifications.ts', 'GET', 'tok-adm');
+  check('GET /api/admin/notifications regular admin → 403', r.statusCode === 403, r.data);
+
+  r = await run('api/admin/notifications.ts', 'GET', 'tok-owner');
+  check(
+    'GET /api/admin/notifications Sardoru@gmail.com → 200, flushes pending signup email, returns unread count',
+    r.statusCode === 200 &&
+      Array.isArray(r.data.notifications) &&
+      r.data.notifications.length >= 2 &&
+      r.data.unreadCount >= 2 &&
+      sentEmails.some((m) => m.to === 'sardoru@gmail.com' && /New user signed up: owner@shop\.test/.test(m.subject)),
+    { s: r.statusCode, count: r.data.notifications?.length, unread: r.data.unreadCount, sentEmails },
+  );
+
+  r = await run('api/admin/notifications.ts', 'POST', 'tok-owner', { action: 'markAllRead' });
+  check(
+    'POST /api/admin/notifications markAllRead marks all owner alerts read',
+    r.statusCode === 200 && storedNotifs.every((n) => Boolean(n.read_at)),
+    { s: r.statusCode, unread: storedNotifs.filter((n) => !n.read_at).length },
+  );
+
+  // 4. Migration 0013 structural verification
+  const mig0013 = readFileSync(
+    new URL('../supabase/migrations/0013_super_admin_notifications_and_legal_store.sql', import.meta.url),
+    'utf8',
+  );
+  check(
+    '0013 migration adds legal_agreement_versions, super_admin_notifications (owner RLS + Realtime) and profiles signup trigger',
+    /create table if not exists public\.legal_agreement_versions/.test(mig0013) &&
+      /create table if not exists public\.super_admin_notifications/.test(mig0013) &&
+      /using \(public\.is_super_admin\(\)\)/.test(mig0013) &&
+      /alter publication supabase_realtime add table public\.super_admin_notifications/.test(mig0013) &&
+      /trg_z_notify_super_admin_new_user/.test(mig0013),
+  );
+
+  delete process.env.RESEND_API_KEY;
   upstream = () => null;
 }
 

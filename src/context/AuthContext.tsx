@@ -2,8 +2,15 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import type { Session, User } from '@supabase/supabase-js';
 import { supabase, supabaseConfigured, SITE_URL } from '../lib/supabase';
 import { DEMO_PERSONAS } from '../data/demo';
-import { LEGAL_TERMS_VERSION } from '../data/legal';
+import {
+  LEGAL_EFFECTIVE_DATE,
+  LEGAL_FRAMEWORK_PILLARS,
+  LEGAL_SECTIONS,
+  LEGAL_TERMS_VERSION,
+  PLATFORM_NAME,
+} from '../data/legal';
 import { flushActivities, trackActivity } from '../lib/activityTracker';
+import { apiFetch } from '../lib/api';
 import { clearSignedPhotoUrls } from '../lib/media';
 import { isSuperAdminEmail } from '../lib/superAdmin';
 import type { Profile, Role } from '../types';
@@ -311,20 +318,47 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let finalAcceptedAt = acceptedAt;
     let lastError: unknown = null;
 
-    // 1. Primary durable store: DB RPC (updates profiles + legal_acceptances + audit_log).
-    const { data: rpcData, error: rpcError } = await supabase.rpc('accept_legal_terms', {
-      p_version: LEGAL_TERMS_VERSION,
-      p_user_agent: ua,
-    });
-    if (!rpcError) {
+    // 1. Primary durable store: /api/legal/accept (archives full agreement version
+    //    snapshot + SHA-256 + signer record + notifies Super Admin via dashboard & email).
+    try {
+      const apiRes = await apiFetch<{ terms_accepted_at?: string }>('/api/legal/accept', {
+        method: 'POST',
+        json: {
+          version: LEGAL_TERMS_VERSION,
+          effectiveDate: LEGAL_EFFECTIVE_DATE,
+          title: `${PLATFORM_NAME} — Legal Protections, Terms of Service & Privacy Policy`,
+          acknowledgments: [
+            'emergency_non_affiliation_scanner',
+            'terms_privacy_indemnification_continual_use',
+          ],
+          agreementSnapshot: {
+            version: LEGAL_TERMS_VERSION,
+            effectiveDate: LEGAL_EFFECTIVE_DATE,
+            platform: PLATFORM_NAME,
+            pillars: LEGAL_FRAMEWORK_PILLARS,
+            sections: LEGAL_SECTIONS,
+          },
+        },
+      });
       persisted = true;
-      if (rpcData && typeof rpcData === 'object' && 'terms_accepted_at' in rpcData) {
-        const ts = (rpcData as { terms_accepted_at?: unknown }).terms_accepted_at;
-        if (typeof ts === 'string' && ts) finalAcceptedAt = ts;
+      if (apiRes?.terms_accepted_at) finalAcceptedAt = apiRes.terms_accepted_at;
+    } catch (apiErr) {
+      lastError = apiErr;
+      // Fallback for plain `vite dev` (no /api server): call the DB RPC directly.
+      const { data: rpcData, error: rpcError } = await supabase.rpc('accept_legal_terms', {
+        p_version: LEGAL_TERMS_VERSION,
+        p_user_agent: ua,
+      });
+      if (!rpcError) {
+        persisted = true;
+        if (rpcData && typeof rpcData === 'object' && 'terms_accepted_at' in rpcData) {
+          const ts = (rpcData as { terms_accepted_at?: unknown }).terms_accepted_at;
+          if (typeof ts === 'string' && ts) finalAcceptedAt = ts;
+        }
+      } else {
+        lastError = rpcError;
+        console.warn('[auth] accept_legal_terms rpc failed, falling back to user metadata', rpcError);
       }
-    } else {
-      lastError = rpcError;
-      console.warn('[auth] accept_legal_terms rpc failed, falling back to user metadata', rpcError);
     }
 
     // 2. Secondary durable store: Supabase Auth user metadata (also keeps acceptance working

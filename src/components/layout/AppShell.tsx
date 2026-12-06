@@ -8,6 +8,7 @@ import { useProfile } from '../../context/ProfileContext';
 import { isOpen } from '../../lib/taxonomy';
 import { cn } from '../../lib/format';
 import Logo, { LogoMark } from '../brand/Logo';
+import SuperAdminNotificationBell from '../admin/SuperAdminNotificationBell';
 import WalkthroughGuide from '../help/WalkthroughGuide';
 import { hasSeenWalkthrough, markWalkthroughSeen, walkthroughStorageKey } from '../help/walkthroughData';
 import { Avatar, LiveDot } from '../ui/Misc';
@@ -235,6 +236,7 @@ function DesktopTopBar({ onOpenHelp }: { onOpenHelp: () => void }) {
             Privacy Policy
           </Link>
         </nav>
+        <SuperAdminNotificationBell />
         <button
           type="button"
           data-tour="top-help"
@@ -265,6 +267,7 @@ function MobileTopBar({ onOpenHelp }: { onOpenHelp: () => void }) {
             <LiveDot /> Live
           </span>
         )}
+        <SuperAdminNotificationBell compact />
         <button
           type="button"
           data-tour="top-help"

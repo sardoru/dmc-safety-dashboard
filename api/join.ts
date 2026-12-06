@@ -4,6 +4,7 @@ import { sendEmail } from './_lib/emails.js';
 import { invitationEmail, type InviteAccount } from './_lib/invitations.js';
 import { methodNotAllowed, readBody, sendError, sendJson } from './_lib/http.js';
 import { clientIp, hasSignedIn, limiter, normalizeEmail, roleOf, signInLink, standingOf } from './_lib/membership.js';
+import { notifySuperAdmin } from './_lib/superAdminNotify.js';
 
 /**
  * Public membership entrance (no sign-in):
@@ -66,6 +67,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
       const url = await signInLink(admin, email, Boolean(acct));
       await sendEmail(email, invitationEmail({ role, source: 'code', account, email, url, code }));
+      if (!r.repeat && r.outcome === 'invited') {
+        await notifySuperAdmin(admin, {
+          kind: 'user.signup',
+          dedupeKey: `code-signup:${email}`,
+          subjectEmail: email,
+          subjectRole: role,
+          title: `New user signed up: ${email}`,
+          body: `${email} redeemed access code ${code} and joined as ${role}.`,
+          meta: { joined_via: 'code', code, role },
+        });
+      }
     } catch (err) {
       console.error('[join] email failed', err);
       return sendError(res, 502, 'Your seat is saved, but the email didn’t send — try again in a minute.');
@@ -85,6 +97,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (error && error.code !== '23505') {
       console.error('[join] waitlist insert failed', error.message);
       return sendError(res, 502, 'Could not save your request — try again.');
+    }
+    if (!error) {
+      await notifySuperAdmin(admin, {
+        kind: 'waitlist.request',
+        dedupeKey: `waitlist:${email}`,
+        subjectEmail: email,
+        subjectName: row.name || null,
+        subjectRole: 'business',
+        title: `New access request: ${row.name || email}`,
+        body: `${row.name || email}${row.organization ? ` (${row.organization})` : ''} requested to join the Downtown Memphis Safety Dashboard.`,
+        meta: { joined_via: 'waitlist', organization: row.organization, note: row.note },
+      });
     }
     return sendJson(res, 200, { ok: true });
   }

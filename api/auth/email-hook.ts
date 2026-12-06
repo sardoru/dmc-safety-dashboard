@@ -5,6 +5,7 @@ import { brandedAuthEmail, sendEmail } from '../_lib/emails.js';
 import { invitationEmail } from '../_lib/invitations.js';
 import { sendError, sendJson } from '../_lib/http.js';
 import { roleOf } from '../_lib/membership.js';
+import { notifySuperAdmin } from '../_lib/superAdminNotify.js';
 import { getAdmin } from '../_lib/supabaseAdmin.js';
 
 // Supabase delivers the raw request body; we must verify the signature over the
@@ -68,6 +69,27 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     await sendEmail(email, email_built);
   } catch (err) {
     return sendError(res, 500, err instanceof Error ? err.message : 'Email send failed');
+  }
+
+  // Notify Super Admin on genuine new user signups (best-effort; never blocks auth flow).
+  if (data.email_action_type === 'signup') {
+    try {
+      const admin = getAdmin();
+      const role = await invitedRole(payload.user);
+      const dedupeKey = payload.user?.id ? `signup:${payload.user.id}` : `signup-email:${email.toLowerCase()}`;
+      await notifySuperAdmin(admin, {
+        kind: 'user.signup',
+        dedupeKey,
+        subjectUserId: payload.user?.id ?? null,
+        subjectEmail: email.toLowerCase(),
+        subjectRole: role,
+        title: `New user signed up: ${email.toLowerCase()}`,
+        body: `${email.toLowerCase()} created a new account (${role}).`,
+        meta: { joined_via: 'signup', role },
+      });
+    } catch {
+      /* non-fatal */
+    }
   }
 
   // 200 with empty body tells Supabase the email was handled.

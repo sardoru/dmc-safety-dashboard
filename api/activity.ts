@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { getUser } from './_lib/auth.js';
 import { methodNotAllowed, readBody, sendError, sendJson } from './_lib/http.js';
+import { flushPendingSignupEmails } from './_lib/superAdminNotify.js';
 import { getAdmin } from './_lib/supabaseAdmin.js';
 
 /**
@@ -157,6 +158,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return sendJson(res, 200, { ok: true, stored: 0, migrationPending: true });
     }
     return sendError(res, 502, error.message);
+  }
+
+  // When a newly signed-up user starts a session, ensure any DB-trigger signup
+  // alert for the Super Admin has its email dispatched.
+  if (rows.some((r) => r.event_type === 'auth.session_started')) {
+    await flushPendingSignupEmails(sb);
   }
 
   return sendJson(res, 200, { ok: true, stored: rows.length });

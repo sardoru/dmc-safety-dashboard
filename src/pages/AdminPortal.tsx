@@ -4,6 +4,7 @@ import { Activity, Building2, Crown, History, Hourglass, Scale, Server, Ticket, 
 import AccessPanel from '../components/admin/AccessPanel';
 import ActivityPanel from '../components/admin/ActivityPanel';
 import BusinessDirectory from '../components/admin/BusinessDirectory';
+import LegalAgreementsPanel from '../components/admin/LegalAgreementsPanel';
 import SuperAdminAuditPanel from '../components/admin/SuperAdminAuditPanel';
 import SystemPanel from '../components/admin/SystemPanel';
 import TeamPanel from '../components/admin/TeamPanel';
@@ -23,12 +24,13 @@ import { useNow } from '../hooks/useNow';
 import { plural } from '../lib/format';
 import { isOpen } from '../lib/taxonomy';
 
-type Tab = 'team' | 'access' | 'businesses' | 'activity' | 'super-audit' | 'system';
+type Tab = 'team' | 'access' | 'businesses' | 'legal' | 'activity' | 'super-audit' | 'system';
 
 const TAB_LABEL: Record<Tab, string> = {
   team: 'Team',
   access: 'Access',
   businesses: 'Businesses',
+  legal: 'Legal Agreements',
   activity: 'Activity',
   'super-audit': 'Owner Audit',
   system: 'System',
@@ -36,7 +38,9 @@ const TAB_LABEL: Record<Tab, string> = {
 
 function parseTab(value: string | null, isSuperAdmin: boolean): Tab {
   if (value === 'super-audit' && isSuperAdmin) return 'super-audit';
-  return value === 'access' || value === 'businesses' || value === 'activity' || value === 'system' ? value : 'team';
+  return value === 'access' || value === 'businesses' || value === 'legal' || value === 'activity' || value === 'system'
+    ? value
+    : 'team';
 }
 
 const DAY_MS = 86_400_000;
@@ -96,6 +100,11 @@ export default function AdminPortal() {
       label: TAB_LABEL.businesses,
       icon: <Building2 className="hidden h-3.5 w-3.5 sm:block" aria-hidden />,
       count: businesses.length,
+    },
+    {
+      value: 'legal',
+      label: TAB_LABEL.legal,
+      icon: <Scale className="hidden h-3.5 w-3.5 sm:block" aria-hidden />,
     },
     {
       value: 'activity',
@@ -191,6 +200,7 @@ export default function AdminPortal() {
         {tab === 'team' && <TeamPanel team={team} isDemo={isDemo} currentUserId={userId} currentEmail={email} />}
         {tab === 'access' && <AccessPanel />}
         {tab === 'businesses' && <BusinessDirectory businesses={businesses} />}
+        {tab === 'legal' && <LegalAgreementsPanel />}
         {tab === 'activity' && <ActivityPanel />}
         {tab === 'super-audit' && isSuperAdmin && <SuperAdminAuditPanel />}
         {tab === 'system' && <SystemPanel health={health} live={live} />}
