@@ -3,6 +3,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { getAdmin } from '../_lib/supabaseAdmin.js';
 import { methodNotAllowed, sendError, sendJson } from '../_lib/http.js';
 import { QueueNotReady, runQueue } from '../_lib/inviteQueue.js';
+import { checkScannerHealthAndAlert } from '../_lib/scannerHealth.js';
 
 /**
  * GET /api/cron/invites — Vercel Cron, every 15 minutes (vercel.json → crons): sends the next few
@@ -34,7 +35,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!bearerMatches(req.headers.authorization, secret)) return sendError(res, 401, 'Not authorized');
 
   try {
-    const summary = await runQueue(getAdmin());
+    const admin = getAdmin();
+    const summary = await runQueue(admin);
+    // Piggyback a best-effort scanner worker watchdog on the 15-minute cron so
+    // billing exhaustion or worker stalls email the owner without needing a new cron slot.
+    const watchdog = await checkScannerHealthAndAlert(admin);
+    if (watchdog.alerted) {
+      console.warn('[cron/invites] scanner outage alert emailed to owner:', watchdog.reason);
+    }
     console.log('[cron/invites]', JSON.stringify(summary));
     return sendJson(res, 200, summary);
   } catch (err) {

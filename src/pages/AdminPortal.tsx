@@ -10,6 +10,7 @@ import SystemPanel from '../components/admin/SystemPanel';
 import TeamPanel from '../components/admin/TeamPanel';
 import { countIssues, systemHealth } from '../components/admin/systemHealth';
 import { useLiveSessionStatus } from '../components/admin/useLiveSessionStatus';
+import { useScannerStatus } from '../components/admin/useScannerStatus';
 import { useTeam } from '../components/admin/useTeam';
 import PageHeader, { PageContainer } from '../components/layout/PageHeader';
 import { ButtonLink } from '../components/ui/Button';
@@ -53,6 +54,7 @@ export default function AdminPortal() {
   const businesses = useBusinesses();
   const team = useTeam();
   const live = useLiveSessionStatus(!isDemo);
+  const scanner = useScannerStatus(!isDemo);
   const now = useNow();
 
   const [params, setParams] = useSearchParams();
@@ -79,6 +81,7 @@ export default function AdminPortal() {
     live,
     tts: info,
     radio: { enabled: RADIO_BRIDGE_ENABLED, wsStatus, isLive },
+    scannerWorker: scanner,
   });
   const issues = countIssues(health);
   const admins = team.members.filter((m) => m.role === 'admin').length;
@@ -203,7 +206,7 @@ export default function AdminPortal() {
         {tab === 'legal' && <LegalAgreementsPanel />}
         {tab === 'activity' && <ActivityPanel />}
         {tab === 'super-audit' && isSuperAdmin && <SuperAdminAuditPanel />}
-        {tab === 'system' && <SystemPanel health={health} live={live} />}
+        {tab === 'system' && <SystemPanel health={health} live={live} scanner={scanner} />}
       </div>
     </PageContainer>
   );

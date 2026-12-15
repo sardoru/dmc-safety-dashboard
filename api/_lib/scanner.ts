@@ -23,8 +23,8 @@ import {
   normalizePriority,
   type CategoryLabel,
 } from './incidents.js';
-import { modelChain, parseJsonObject, respond, UpstreamError } from './openai.js';
-import { distanceMeters, geocodeWithinDmc, isWithinDmcBounds, looksOutsideDowntown } from './dmcGeo.js';
+import { parseJsonObject, respond, scannerModelChain, UpstreamError } from './openai.js';
+import { distanceMeters, geocodeWithinDmc, isWithinDmcBounds, looksOutsideDowntown, resolveDowntownLandmark } from './dmcGeo.js';
 import {
   appendChronologicalTranscript,
   formatSubjectSummary,
@@ -161,6 +161,69 @@ export function isTrivialRadioChatter(transcript: string): boolean {
   return false;
 }
 
+/**
+ * Unambiguous Downtown Memphis / DMC landmarks, corridors, and precinct anchors.
+ * Used as a zero-cost pre-filter before invoking OpenAI Responses parsing on
+ * citywide Feed #215 transmissions (~95% of which are outside Downtown).
+ */
+const CORE_DOWNTOWN_ANCHOR_RE =
+  /\b(downtown|dmc|cbid|beale|gayoso|peabody\s+(?:pl(?:ace)?|hotel)|the\s+peabody|pontotoc|mulberry|huling|talbot|calhoun|butler|linden|vance|danny\s+thomas|b\.?\s*b\.?\s*king|riverside|wagner|crump|a\.?\s*w\.?\s*willis|g\.?\s*e\.?\s*patterson|shadyac|st\.?\s*martin|st\.?\s*paul|nettleton|barboro|fedex\s*forum|the\s+forum|auto\s*zone\s+park|orpheum|court\s+sq(?:uare)?|tom\s+lee|bass\s+pro|pyramid|renasant|convention\s+center|civil\s+rights\s+museum|lorraine\s+motel|central\s+station|201\s+poplar|criminal\s+justice|city\s+hall|civic\s+center|shelby\s+county\s+jail|cotton\s+row|mud\s+island|harbor\s*town|edge\s+district|pinch\s+district|foote\s+(?:homes|park)|handy\s+park|big\s+river|hernando\s+de\s+soto|i-?(?:40|55)\s+bridge|chisca|halloran|cannon\s+center|riverfront|memphis\s+landing|south\s+city|lauderdale\s+courts|north\s+main|south\s+main|dr\.?\s*m\.?\s*l\.?\s*king|martin\s+luther\s+king)\b/i;
+
+/** Broader corridors that cross Downtown (also extend into Midtown/East Memphis). */
+const DOWNTOWN_CORRIDOR_RE =
+  /\b(peabody|monroe|madison|jefferson|adams|poplar|patterson|central\s+precinct|courthouse)\b/i;
+
+/**
+ * Common English words that are also Downtown Memphis street names (`front`,
+ * `main`, `2nd`, `court`, `union`, etc.) — require a street, block, directional,
+ * or intersection cue so phrases like "in front of 4000 Winchester Rd" don't match.
+ */
+const DOWNTOWN_QUALIFIED_STREET_RE =
+  /\b(?:(?:n\.?|s\.?|north|south)\s+(?:front|main|2nd|second|3rd|third|4th|fourth|lauderdale)|(?:front|main|2nd|second|3rd|third|4th|fourth|court|union|exchange|auction|concord|washington|georgia|carolina|tennessee|webster|channel\s*3)\s+(?:st(?:reet)?|ave(?:nue)?|blvd|boulevard|dr(?:ive)?|pl(?:ace)?|mall|ext|bldg|building|&|and)|(?:&|and)\s+(?:front|main|2nd|second|3rd|third|4th|fourth|court|union|exchange|auction|concord|washington|georgia|carolina)\b|\d{1,4}\s+(?:block\s+of\s+|blk\s+(?:of\s+)?)?(?:(?:n\.?|s\.?|e\.?|w\.?|north|south|east|west)\s+)?(?:front|main|2nd|second|3rd|third|4th|fourth|court|union|exchange|auction|concord|washington|georgia|carolina)\b)\b/i;
+
+/** True when text names an exclusively-Downtown landmark, street, or precinct anchor. */
+export function hasCoreDowntownAnchor(text: string): boolean {
+  const clean = text.trim();
+  if (!clean) return false;
+  if (CORE_DOWNTOWN_ANCHOR_RE.test(clean)) return true;
+  return Boolean(resolveDowntownLandmark(clean));
+}
+
+/** True when text mentions any plausible Downtown Memphis street, landmark, or precinct. */
+export function hasDowntownSignal(text: string): boolean {
+  const clean = text.trim();
+  if (!clean) return false;
+  return (
+    hasCoreDowntownAnchor(clean) ||
+    DOWNTOWN_CORRIDOR_RE.test(clean) ||
+    DOWNTOWN_QUALIFIED_STREET_RE.test(clean)
+  );
+}
+
+/**
+ * Cheap local pre-filter run before OpenAI Responses API parsing.
+ * Skips citywide transmissions that clearly belong outside Downtown Memphis
+ * while allowing Downtown calls and locationless follow-ups whose recent 90 s
+ * context references Downtown.
+ */
+export function shouldPreFilterTranscript(
+  transcript: string,
+  context?: string[],
+): { skip: boolean; reason?: 'outside_downtown_hint' } {
+  // Explicit outside-downtown area (e.g. "I-40 at Covington Pike", "Poplar & Kirby",
+  // "Bellevue & Peabody") without a core Downtown anchor → reject before LLM.
+  if (looksOutsideDowntown(transcript) && !hasCoreDowntownAnchor(transcript)) {
+    return { skip: true, reason: 'outside_downtown_hint' };
+  }
+  if (hasDowntownSignal(transcript)) {
+    return { skip: false };
+  }
+  if (Array.isArray(context) && context.some((line) => hasDowntownSignal(line))) {
+    return { skip: false };
+  }
+  return { skip: true, reason: 'outside_downtown_hint' };
+}
+
 const SCANNER_SCHEMA = {
   type: 'object',
   properties: {
@@ -230,7 +293,7 @@ export async function parseScannerTransmission(input: ScannerInput): Promise<Par
   const { text: out } = await respond({
     instructions: SCANNER_INSTRUCTIONS,
     input: userPrompt,
-    models: modelChain('OPENAI_SCANNER_MODEL'),
+    models: scannerModelChain(),
     json: { name: 'scanner_incident', schema: SCANNER_SCHEMA },
     maxOutputTokens: 900,
     effort: 'low',
@@ -370,11 +433,14 @@ export interface IngestDeps {
   minConfidence?: number;
   visibility?: 'community' | 'officers';
   nowMs?: number;
+  /** Run local Downtown keyword pre-filter before calling OpenAI (defaults to on in production). */
+  prefilter?: boolean;
 }
 
 /**
  * Full end-to-end ingestion of a single police scanner transmission:
- * parse → validate downtown/confidence → geocode inside DMC_POLYGON → dedupe → log to Supabase.
+ * chatter filter → downtown pre-filter → parse → validate downtown/confidence
+ * → geocode inside DMC_POLYGON → dedupe → log to Supabase.
  */
 export async function ingestScannerTransmission(
   input: ScannerInput,
@@ -383,6 +449,14 @@ export async function ingestScannerTransmission(
   const transcript = cleanText(input.transcript, 2400);
   if (!transcript) return { action: 'ignored', reason: 'empty' };
   if (isTrivialRadioChatter(transcript)) return { action: 'ignored', reason: 'chatter' };
+
+  const runPrefilter = deps.prefilter ?? (!deps.parse && process.env.SCANNER_PREFILTER !== 'off');
+  if (runPrefilter) {
+    const pre = shouldPreFilterTranscript(transcript, input.context);
+    if (pre.skip) {
+      return { action: 'ignored', reason: pre.reason ?? 'outside_downtown_hint' };
+    }
+  }
 
   const parseFn = deps.parse ?? parseScannerTransmission;
   const parsed = await parseFn({ ...input, transcript });

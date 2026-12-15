@@ -11,7 +11,8 @@ import { useBusinesses } from '../hooks/useBusinesses';
 import type { CategoryKey, Incident, Priority } from '../types';
 import { extractAccuracyFlag } from '../lib/accuracyFlag';
 import { CATEGORIES, PRIORITIES, PRIORITY_LIST, isOpen } from '../lib/taxonomy';
-import { cn, durationShort, median, shortAddress } from '../lib/format';
+import { cn, durationShort, median, shortAddress, timeAgo } from '../lib/format';
+import { useScannerStatus } from '../components/admin/useScannerStatus';
 import IncidentMap, { type MapFocus } from '../components/map/IncidentMap';
 import IncidentCard from '../components/incidents/IncidentCard';
 import IncidentDetail from '../components/incidents/IncidentDetail';
@@ -19,7 +20,7 @@ import ActivityFeed from '../components/incidents/ActivityFeed';
 import SlideRail from '../components/ops/SlideRail';
 import BriefingPlayer from '../components/voice/BriefingPlayer';
 import PoliceScanner from '../components/PoliceScanner';
-import { Button } from '../components/ui/Button';
+import { Button, ButtonLink } from '../components/ui/Button';
 import { Chip, Segmented, Select } from '../components/ui/Form';
 import { Banner, EmptyState, Skeleton } from '../components/ui/Feedback';
 import { Sheet } from '../components/ui/Overlay';
@@ -91,8 +92,9 @@ export default function OpsCenter() {
   const { incidents, updates, loading, caps, simulateIncoming } = useIncidents();
   const { activeBolos } = useBolos();
   const { prefs, setPrefs, unlock, audioReady, voiceLabel } = useVoice();
-  const { userId, isDemo } = useAuth();
+  const { userId, role, isDemo } = useAuth();
   const { entries: scanner } = useRadio();
+  const scannerWorker = useScannerStatus(!isDemo, 120_000);
   const businesses = useBusinesses();
 
   const [view, setView] = useState<View>('open');
@@ -392,6 +394,36 @@ export default function OpsCenter() {
             </Button>
           </div>
         )}
+        {!isDemo &&
+          scannerWorker.data?.worker &&
+          (scannerWorker.data.health === 'error' || scannerWorker.data.health === 'offline') && (
+            <Banner
+              tone="danger"
+              className="mt-3"
+              title={
+                scannerWorker.data.billingIssue
+                  ? 'Police scanner auto-logger paused — OpenAI credits exhausted'
+                  : scannerWorker.data.health === 'offline'
+                    ? 'Police scanner auto-logger is offline'
+                    : 'Police scanner auto-logger error'
+              }
+              action={
+                role === 'admin' ? (
+                  <ButtonLink to="/admin?tab=system" size="xs" variant="secondary">
+                    System status
+                  </ButtonLink>
+                ) : undefined
+              }
+            >
+              {scannerWorker.data.issue || 'Automated scanner reports are paused.'}{' '}
+              {scannerWorker.data.worker.last_transcript_at && (
+                <span>
+                  Last transcript: {timeAgo(new Date(scannerWorker.data.worker.last_transcript_at).getTime(), now)}.{' '}
+                </span>
+              )}
+              Manual reports and live scanner audio continue to work.
+            </Banner>
+          )}
         {!isDemo && caps.checked && !caps.v2 && (
           <Banner tone="warning" className="mt-3" title="Database migration 0002 not applied">
             Priorities, structured descriptions, the timeline and the Lookout board are limited until an admin runs{' '}

@@ -1,11 +1,9 @@
-import { useEffect, useState } from 'react';
 import { AudioLines, Copy, Database, Mail, Mic, RadioTower, RefreshCw } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useIncidents } from '../../context/IncidentContext';
 import { RADIO_BRIDGE_ENABLED, useRadio } from '../../context/RadioContext';
 import { useToast } from '../../context/ToastContext';
 import { useVoice } from '../../context/VoiceContext';
-import { apiFetch } from '../../lib/api';
 import { plural, timeAgo } from '../../lib/format';
 import { SITE_URL } from '../../lib/supabase';
 import { Button, IconButton } from '../ui/Button';
@@ -27,6 +25,7 @@ import {
   type SystemHealth,
 } from './systemHealth';
 import type { LiveSessionState } from './useLiveSessionStatus';
+import type { ScannerStatusState } from './useScannerStatus';
 
 const SAMPLE_ALERT =
   'New report. Priority two. Suspicious person near South Main Street and Beale Street. A man in a gray hoodie is trying car door handles, heading south toward Peabody Place.';
@@ -67,62 +66,19 @@ function RecheckButton({ onClick, busy }: { onClick: () => void; busy: boolean }
 interface SystemPanelProps {
   health: SystemHealth;
   live: LiveSessionState;
-}
-
-interface ScannerWorkerTelemetry {
-  configured: boolean;
-  online: boolean;
-  loggedLast24h: number;
-  worker: {
-    worker_id: string;
-    status: string;
-    feed_label: string;
-    last_heartbeat_at: string;
-    last_transcript_at: string | null;
-    last_incident_at: string | null;
-    chunks_processed: number;
-    transcripts_count: number;
-    incidents_logged: number;
-    filtered_out_of_bounds: number;
-    last_error: string | null;
-  } | null;
+  scanner: ScannerStatusState;
 }
 
 /** Admin › System: is every integration connected, and what to set when it isn't. */
-export default function SystemPanel({ health, live }: SystemPanelProps) {
+export default function SystemPanel({ health, live, scanner }: SystemPanelProps) {
   const { isDemo } = useAuth();
   const { caps } = useIncidents();
   const { info, refreshInfo, voiceLabel } = useVoice();
   const { entries, wsStatus } = useRadio();
-  const [scannerFetched, setScannerFetched] = useState<{ nonce: number; data: ScannerWorkerTelemetry | null }>({
-    nonce: -1,
-    data: null,
-  });
-  const [scannerNonce, setScannerNonce] = useState(0);
 
-  useEffect(() => {
-    if (isDemo) return;
-    let cancelled = false;
-    apiFetch<ScannerWorkerTelemetry>('/api/scanner/ingest')
-      .then((data) => {
-        if (!cancelled) setScannerFetched({ nonce: scannerNonce, data });
-      })
-      .catch(() => {
-        if (!cancelled) setScannerFetched({ nonce: scannerNonce, data: null });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isDemo, scannerNonce]);
-
-  const scannerStatus = isDemo ? null : scannerFetched.data;
-  const scannerLoading = !isDemo && scannerFetched.nonce !== scannerNonce;
-
-  const scannerCardHealth = scannerStatus?.online
-    ? { state: 'ok' as const, label: 'Listening' }
-    : scannerStatus?.worker?.status === 'error'
-      ? { state: 'warning' as const, label: 'Error' }
-      : health.scanner;
+  const scannerStatus = isDemo ? null : scanner.data;
+  const scannerLoading = !isDemo && scanner.loading;
+  const scannerCardHealth = health.scanner;
 
   const issues = countIssues(health);
   const checking = isChecking(health);
@@ -361,7 +317,7 @@ export default function SystemPanel({ health, live }: SystemPanelProps) {
           title="Police scanner auto-logger"
           provider="MPD scanner worker · DMC boundary geofenced"
           health={scannerCardHealth}
-          footer={!isDemo ? <RecheckButton onClick={() => setScannerNonce((n) => n + 1)} busy={scannerLoading} /> : undefined}
+          footer={!isDemo ? <RecheckButton onClick={scanner.recheck} busy={scannerLoading} /> : undefined}
         >
           {scannerStatus?.worker ? (
             <>
@@ -369,9 +325,17 @@ export default function SystemPanel({ health, live }: SystemPanelProps) {
                 items={[
                   {
                     label: 'Worker',
-                    value: scannerStatus.online ? `Listening · ${scannerStatus.worker.feed_label}` : `Offline (${scannerStatus.worker.status})`,
+                    value: scannerStatus.online
+                      ? `Listening · ${scannerStatus.worker.feed_label}`
+                      : `${scannerCardHealth.label} · ${scannerStatus.worker.feed_label}`,
                   },
                   { label: 'Last heartbeat', value: timeAgo(new Date(scannerStatus.worker.last_heartbeat_at).getTime()) },
+                  {
+                    label: 'Last transcript',
+                    value: scannerStatus.worker.last_transcript_at
+                      ? timeAgo(new Date(scannerStatus.worker.last_transcript_at).getTime())
+                      : 'None yet',
+                  },
                   { label: 'DMC logged (24h)', value: plural(scannerStatus.loggedLast24h, 'report') },
                   {
                     label: 'Filtered outside DMC',
@@ -380,10 +344,28 @@ export default function SystemPanel({ health, live }: SystemPanelProps) {
                   },
                 ]}
               />
-              {scannerStatus.worker.last_error && (
-                <p className="text-[12px] text-amber-600 dark:text-amber-400">
-                  Last error: {scannerStatus.worker.last_error}
-                </p>
+              {(scannerStatus.issue || scannerStatus.worker.last_error) && (
+                <Banner
+                  tone={scannerStatus.health === 'error' || scannerStatus.health === 'offline' ? 'danger' : 'warning'}
+                  title={scannerStatus.billingIssue ? 'OpenAI billing credits exhausted' : 'Scanner ingestion issue'}
+                >
+                  <p>{scannerStatus.issue || scannerStatus.worker.last_error}</p>
+                  {scannerStatus.worker.last_error && scannerStatus.issue && scannerStatus.worker.last_error !== scannerStatus.issue && (
+                    <p className="mt-1 font-mono text-[11px] opacity-85">{scannerStatus.worker.last_error}</p>
+                  )}
+                  {scannerStatus.billingIssue && (
+                    <p className="mt-1.5">
+                      <a
+                        href="https://platform.openai.com/settings/organization/billing/"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-semibold underline underline-offset-2"
+                      >
+                        Open OpenAI Billing →
+                      </a>
+                    </p>
+                  )}
+                </Banner>
               )}
             </>
           ) : !RADIO_BRIDGE_ENABLED ? (

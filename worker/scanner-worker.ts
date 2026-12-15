@@ -33,8 +33,17 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { UpstreamError } from '../api/_lib/openai.js';
 import { ingestScannerTransmission, upsertScannerStatus, type IngestOutcome, type ScannerHeartbeat } from '../api/_lib/scanner.js';
+import {
+  classifyScannerError,
+  initialCircuitBreaker,
+  recordCircuitFailure,
+  recordCircuitSuccess,
+  type CircuitBreakerState,
+} from '../api/_lib/scannerHealth.js';
 import { STREET_KEYWORDS } from '../api/_lib/voiceAgent.js';
 
 // ── Env loader (local convenience; never overwrites real process.env) ────────
@@ -77,8 +86,11 @@ const MIN_SPEECH_MS = Number(process.env.SCANNER_MIN_SPEECH_MS) || 1_200;
 const SILENCE_HANGOVER_MS = Number(process.env.SCANNER_SILENCE_MS) || 1_600;
 const MAX_SEGMENT_MS = Number(process.env.SCANNER_MAX_SEGMENT_MS) || 25_000;
 const PRE_ROLL_FRAMES = 4; // 400 ms pre-roll so first syllable isn't clipped
+const POST_ROLL_FRAMES = 3; // keep at most 300 ms trailing silence to avoid paying STT for dead air
 const CONTEXT_WINDOW_MS = 90_000;
 const HEARTBEAT_INTERVAL_MS = 45_000;
+const QUOTA_BASE_COOLDOWN_MS = Number(process.env.SCANNER_QUOTA_COOLDOWN_MS) || 5 * 60_000;
+const QUOTA_MAX_COOLDOWN_MS = Number(process.env.SCANNER_QUOTA_MAX_COOLDOWN_MS) || 15 * 60_000;
 
 const FEED_ID = (process.env.BROADCASTIFY_FEED_ID || process.env.VITE_BROADCASTIFY_FEED_ID || '215').trim();
 const CHANNEL_LABEL = (process.env.SCANNER_CHANNEL_LABEL || `MPD Scanner #${FEED_ID}`).trim();
@@ -124,6 +136,20 @@ export function frameRms(frame: Buffer): number {
     sumSq += s * s;
   }
   return Math.sqrt(sumSq / samples);
+}
+
+/**
+ * Strip excess trailing silence frames appended during VAD hangover so we don't
+ * pay OpenAI transcription minutes for 1.6 s of dead radio carrier on every clip.
+ */
+export function trimTrailingSilenceFrames(
+  frames: Buffer[],
+  trailingSilenceFrames: number,
+  keepFrames = POST_ROLL_FRAMES,
+): Buffer[] {
+  const drop = Math.max(0, trailingSilenceFrames - keepFrames);
+  if (drop <= 0 || drop >= frames.length) return frames;
+  return frames.slice(0, frames.length - drop);
 }
 
 /** Encode 16 kHz mono s16le PCM to compact MP3 (48 kbps) in memory for incident clip storage. */
@@ -179,10 +205,19 @@ function resolveStreamConfig(): StreamConfig {
   );
 }
 
+class TranscriptionError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+  ) {
+    super(message);
+  }
+}
+
 // ── OpenAI transcription ─────────────────────────────────────────────────────
 async function transcribeWav(wav: Buffer): Promise<string> {
   const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) throw new Error('Missing OPENAI_API_KEY for scanner transcription');
+  if (!apiKey) throw new TranscriptionError('Missing OPENAI_API_KEY for scanner transcription', 401);
 
   const form = new FormData();
   form.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'scanner.wav');
@@ -199,7 +234,7 @@ async function transcribeWav(wav: Buffer): Promise<string> {
 
   const data = (await resp.json().catch(() => ({}))) as { text?: string; error?: { message?: string } };
   if (!resp.ok) {
-    throw new Error(data.error?.message || `Transcription failed (HTTP ${resp.status})`);
+    throw new TranscriptionError(data.error?.message || `Transcription failed (HTTP ${resp.status})`, resp.status);
   }
   const text = (data.text || '').replace(/\s+/g, ' ').trim();
   if (!text || HALLUCINATION_RE.test(text)) return '';
@@ -297,6 +332,28 @@ const metrics = {
 const recentContext: { at: number; text: string }[] = [];
 const segmentQueue: Buffer[] = [];
 let processingQueue = false;
+let breaker: CircuitBreakerState = initialCircuitBreaker();
+
+function currentHeartbeat(): ScannerHeartbeat {
+  return {
+    workerId: WORKER_ID,
+    status: metrics.status,
+    feedLabel: CHANNEL_LABEL,
+    lastTranscriptAt: metrics.lastTranscriptAt,
+    lastIncidentAt: metrics.lastIncidentAt,
+    chunksProcessed: metrics.chunksProcessed,
+    transcriptsCount: metrics.transcriptsCount,
+    incidentsLogged: metrics.incidentsLogged,
+    filteredOutOfBounds: metrics.filteredOutOfBounds,
+    lastError: metrics.lastError,
+  };
+}
+
+function errorHttpStatus(err: unknown): number | undefined {
+  if (err instanceof TranscriptionError) return err.status;
+  if (err instanceof UpstreamError) return err.upstreamStatus ?? err.status;
+  return undefined;
+}
 
 function currentContextLines(now = Date.now()): string[] {
   while (recentContext.length && now - recentContext[0].at > CONTEXT_WINDOW_MS) {
@@ -345,6 +402,9 @@ async function handleTranscript(
     metrics.filteredOutOfBounds += 1;
     console.log(`[scanner-worker] FILTERED (${outcome.reason}): "${outcome.locationHint}"`);
   } else if (outcome.action === 'ignored') {
+    if (outcome.reason === 'outside_downtown_hint') {
+      metrics.filteredOutOfBounds += 1;
+    }
     console.log(`[scanner-worker] ignored (${outcome.reason})`);
   }
 
@@ -356,20 +416,58 @@ async function drainQueue(): Promise<void> {
   processingQueue = true;
   try {
     while (segmentQueue.length) {
+      const nowMs = Date.now();
+      if (breaker.pausedUntilMs > nowMs) {
+        // Drop queued audio during backoff so we don't hammer OpenAI or pile up stale clips.
+        segmentQueue.length = 0;
+        break;
+      }
+
       const pcm = segmentQueue.shift()!;
       metrics.chunksProcessed += 1;
       try {
         const wav = pcm16ToWav(pcm);
         const transcript = await transcribeWav(wav);
-        if (!transcript) continue;
-        const durationSeconds = Math.max(1, Math.round((pcm.length / (SAMPLE_RATE * BYTES_PER_SAMPLE)) * 10) / 10);
-        const encoded = await pcm16ToMp3(pcm);
-        await handleTranscript(transcript, { ...encoded, durationSeconds });
+        if (transcript) {
+          const durationSeconds = Math.max(1, Math.round((pcm.length / (SAMPLE_RATE * BYTES_PER_SAMPLE)) * 10) / 10);
+          const encoded = await pcm16ToMp3(pcm);
+          await handleTranscript(transcript, { ...encoded, durationSeconds });
+        }
+        const rec = recordCircuitSuccess(breaker);
+        breaker = rec.next;
         metrics.lastError = null;
+        if (rec.recovered) {
+          metrics.status = 'listening';
+          console.log('[scanner-worker] OpenAI ingestion recovered — resuming normal listening');
+          void sendHeartbeat(currentHeartbeat());
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
+        const kind = classifyScannerError(msg, errorHttpStatus(err));
+        const step = recordCircuitFailure(breaker, kind, Date.now(), {
+          quotaBaseCooldownMs: QUOTA_BASE_COOLDOWN_MS,
+          quotaMaxCooldownMs: QUOTA_MAX_COOLDOWN_MS,
+        });
+        breaker = step.next;
         metrics.lastError = msg;
-        console.error('[scanner-worker] segment error:', msg);
+
+        if (breaker.tripped) {
+          metrics.status = 'error';
+        }
+        if (step.cooldownMs > 0) {
+          segmentQueue.length = 0;
+          console.error(
+            `[scanner-worker] segment error (${kind}, #${breaker.consecutiveErrors}): ${msg} — ` +
+              `pausing OpenAI calls for ${Math.round(step.cooldownMs / 1000)}s before next probe`,
+          );
+        } else {
+          console.error(`[scanner-worker] segment error (${kind}):`, msg);
+        }
+
+        if (step.newlyTripped || kind === 'quota' || kind === 'auth') {
+          void sendHeartbeat(currentHeartbeat());
+        }
+        if (step.cooldownMs > 0) break;
       }
     }
   } finally {
@@ -378,6 +476,7 @@ async function drainQueue(): Promise<void> {
 }
 
 function enqueueSegment(pcm: Buffer) {
+  if (breaker.pausedUntilMs > Date.now()) return;
   // Keep memory bounded if upstream APIs slow down.
   if (segmentQueue.length >= 20) segmentQueue.shift();
   segmentQueue.push(pcm);
@@ -481,12 +580,15 @@ function startHealthServer() {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
       res.end(
         JSON.stringify({
-          ok: metrics.status === 'listening',
+          ok: metrics.status === 'listening' && !breaker.tripped,
           workerId: WORKER_ID,
           feedLabel: CHANNEL_LABEL,
           uptimeSec: Math.round((Date.now() - startedAt) / 1000),
           queueDepth: segmentQueue.length,
           listeners: streamClients.size,
+          consecutiveErrors: breaker.consecutiveErrors,
+          errorKind: breaker.lastErrorKind,
+          pausedUntil: breaker.pausedUntilMs > Date.now() ? new Date(breaker.pausedUntilMs).toISOString() : null,
           ...metrics,
         }),
       );
@@ -596,25 +698,16 @@ async function runStreamLoop(): Promise<void> {
   );
 
   const heartbeatTimer = setInterval(() => {
-    void sendHeartbeat({
-      workerId: WORKER_ID,
-      status: metrics.status,
-      feedLabel: CHANNEL_LABEL,
-      lastTranscriptAt: metrics.lastTranscriptAt,
-      lastIncidentAt: metrics.lastIncidentAt,
-      chunksProcessed: metrics.chunksProcessed,
-      transcriptsCount: metrics.transcriptsCount,
-      incidentsLogged: metrics.incidentsLogged,
-      filteredOutOfBounds: metrics.filteredOutOfBounds,
-      lastError: metrics.lastError,
-    });
+    void sendHeartbeat(currentHeartbeat());
   }, HEARTBEAT_INTERVAL_MS);
 
   let backoffMs = 2_000;
 
   while (!stopping) {
-    metrics.status = 'listening';
-    void sendHeartbeat({ workerId: WORKER_ID, status: 'listening', feedLabel: CHANNEL_LABEL });
+    if (!breaker.tripped) {
+      metrics.status = 'listening';
+    }
+    void sendHeartbeat(currentHeartbeat());
 
     const args: string[] = ['-hide_banner', '-loglevel', 'error'];
     if (/^https?:\/\//i.test(stream.url)) {
@@ -636,7 +729,9 @@ async function runStreamLoop(): Promise<void> {
 
       const flushSpeech = () => {
         if (inSpeech && speechMs >= MIN_SPEECH_MS && speechFrames.length) {
-          enqueueSegment(Buffer.concat(speechFrames));
+          const trailingSilenceFrames = Math.floor(silenceMs / FRAME_MS);
+          const trimmed = trimTrailingSilenceFrames(speechFrames, trailingSilenceFrames);
+          enqueueSegment(Buffer.concat(trimmed));
         }
         inSpeech = false;
         speechFrames = [];
@@ -696,7 +791,7 @@ async function runStreamLoop(): Promise<void> {
         flushSpeech();
         activeChild = null;
         if (!stopping) {
-          metrics.status = 'reconnecting';
+          if (!breaker.tripped) metrics.status = 'reconnecting';
           console.warn(`[scanner-worker] stream closed (code ${code ?? 'null'}), reconnecting in ${backoffMs} ms…`);
         }
         resolveExit();
@@ -713,28 +808,34 @@ async function runStreamLoop(): Promise<void> {
   await sendHeartbeat({ workerId: WORKER_ID, status: 'idle', feedLabel: CHANNEL_LABEL });
 }
 
-for (const sig of ['SIGINT', 'SIGTERM'] as const) {
-  process.on(sig, () => {
-    stopping = true;
-    stopStreamRelay();
-    activeChild?.kill('SIGTERM');
-  });
-}
+// ── Entrypoint (only run when executed directly, not when imported in tests) ─
+const isDirectRun =
+  typeof process.argv[1] === 'string' &&
+  pathToFileURL(resolve(process.argv[1])).href === import.meta.url;
 
-// ── Entrypoint ───────────────────────────────────────────────────────────────
-if (SINGLE_TRANSCRIPT) {
-  handleTranscript(SINGLE_TRANSCRIPT)
-    .then((outcome) => {
-      console.log(JSON.stringify(outcome, null, 2));
-      process.exit(0);
-    })
-    .catch((err) => {
-      console.error(err);
+if (isDirectRun) {
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) {
+    process.on(sig, () => {
+      stopping = true;
+      stopStreamRelay();
+      activeChild?.kill('SIGTERM');
+    });
+  }
+
+  if (SINGLE_TRANSCRIPT) {
+    handleTranscript(SINGLE_TRANSCRIPT)
+      .then((outcome) => {
+        console.log(JSON.stringify(outcome, null, 2));
+        process.exit(0);
+      })
+      .catch((err) => {
+        console.error(err);
+        process.exit(1);
+      });
+  } else {
+    runStreamLoop().catch((err) => {
+      console.error('[scanner-worker] fatal:', err instanceof Error ? err.message : err);
       process.exit(1);
     });
-} else {
-  runStreamLoop().catch((err) => {
-    console.error('[scanner-worker] fatal:', err instanceof Error ? err.message : err);
-    process.exit(1);
-  });
+  }
 }

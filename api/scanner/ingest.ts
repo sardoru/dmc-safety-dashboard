@@ -4,6 +4,7 @@ import { requireRole } from '../_lib/auth.js';
 import { methodNotAllowed, readBody, sendError, sendJson } from '../_lib/http.js';
 import { UpstreamError } from '../_lib/openai.js';
 import { ingestScannerTransmission, upsertScannerStatus, type ScannerHeartbeat } from '../_lib/scanner.js';
+import { evaluateScannerWorkerHealth, type ScannerWorkerRow } from '../_lib/scannerHealth.js';
 import { getAdmin } from '../_lib/supabaseAdmin.js';
 
 /**
@@ -77,13 +78,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .or('source.eq.scanner,business_name.ilike.MPD Police Scanner%'),
     ]);
 
-    const worker = !wErr && Array.isArray(workers) && workers.length ? workers[0] : null;
-    const heartbeatMs = worker?.last_heartbeat_at ? new Date(worker.last_heartbeat_at).getTime() : 0;
-    const online = Boolean(worker && worker.status === 'listening' && Date.now() - heartbeatMs < 180_000);
+    const worker = !wErr && Array.isArray(workers) && workers.length ? (workers[0] as ScannerWorkerRow) : null;
+    const evaluated = evaluateScannerWorkerHealth(worker);
 
     return sendJson(res, 200, {
       configured: Boolean(process.env.SCANNER_INGEST_SECRET || process.env.CRON_SECRET),
-      online,
+      online: evaluated.online,
+      health: evaluated.health,
+      reason: evaluated.reason,
+      billingIssue: evaluated.billingIssue,
+      issue: evaluated.issue,
       worker,
       loggedLast24h: recentCount ?? 0,
     });

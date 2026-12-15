@@ -2754,6 +2754,280 @@ async function voiceToolAndAutoIngestChecks() {
       /reports_kind_check[\s\S]*'scanner'/.test(mig0010) &&
       /create table if not exists public\.scanner_worker_status/.test(mig0010),
   );
+
+  // 10. Scanner health evaluation, billing circuit breaker, watchdog alert, and LLM pre-filter
+  const healthLib = await import('../api/_lib/scannerHealth.js');
+  const openaiLib = await import('../api/_lib/openai.js');
+  const workerMod = await import('../worker/scanner-worker.js');
+
+  const quotaErrMsg =
+    'You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.';
+  check(
+    'classifyScannerError detects OpenAI billing exhaustion, auth failures, rate limits, and transient errors',
+    healthLib.classifyScannerError(quotaErrMsg, 429) === 'quota' &&
+      healthLib.classifyScannerError('Billing hard limit reached', 402) === 'quota' &&
+      healthLib.classifyScannerError('Incorrect API key provided', 401) === 'auth' &&
+      healthLib.classifyScannerError('Rate limit reached for requests', 429) === 'rate_limit' &&
+      healthLib.classifyScannerError('Upstream timeout', 504) === 'transient',
+  );
+
+  let cb = healthLib.initialCircuitBreaker();
+  const cbStep1 = healthLib.recordCircuitFailure(cb, 'quota', 1_000_000);
+  cb = cbStep1.next;
+  const cbStep2 = healthLib.recordCircuitFailure(cb, 'quota', 1_000_000 + cbStep1.cooldownMs);
+  cb = cbStep2.next;
+  const cbStep3 = healthLib.recordCircuitFailure(cb, 'quota', 1_000_000 + cbStep1.cooldownMs + cbStep2.cooldownMs);
+  cb = cbStep3.next;
+  const rec = healthLib.recordCircuitSuccess(cb);
+  check(
+    'circuit breaker trips immediately on quota error with 5m → 10m → 15m backoff and resets cleanly on recovery',
+    cbStep1.newlyTripped === true &&
+      cbStep1.cooldownMs === 5 * 60_000 &&
+      cbStep2.cooldownMs === 10 * 60_000 &&
+      cbStep3.cooldownMs === 15 * 60_000 &&
+      cbStep3.next.tripped === true &&
+      rec.recovered === true &&
+      rec.next.tripped === false &&
+      rec.next.consecutiveErrors === 0,
+    { cbStep1, cbStep2, cbStep3, rec },
+  );
+
+  const nowMs = Date.UTC(2026, 11, 15, 15, 24, 0);
+  const quotaWorker = {
+    worker_id: 'railway-default',
+    status: 'listening', // reproduces legacy worker leaving status='listening' during billing outage
+    feed_label: 'MPD & Shelby County Scanner #215',
+    last_heartbeat_at: new Date(nowMs - 25_000).toISOString(),
+    last_transcript_at: new Date(nowMs - 5 * 86_400_000).toISOString(),
+    last_incident_at: new Date(nowMs - 5.5 * 86_400_000).toISOString(),
+    chunks_processed: 30114,
+    transcripts_count: 12710,
+    incidents_logged: 73,
+    filtered_out_of_bounds: 2028,
+    last_error: quotaErrMsg,
+  };
+  const evalQuota = healthLib.evaluateScannerWorkerHealth(quotaWorker, nowMs);
+  const evalStalled = healthLib.evaluateScannerWorkerHealth(
+    {
+      ...quotaWorker,
+      last_error: 'Transcription failed (HTTP 502)',
+    },
+    nowMs,
+  );
+  const evalOffline = healthLib.evaluateScannerWorkerHealth(
+    {
+      ...quotaWorker,
+      last_heartbeat_at: new Date(nowMs - 12 * 60_000).toISOString(),
+      last_transcript_at: new Date(nowMs - 12 * 60_000).toISOString(),
+      last_error: null,
+    },
+    nowMs,
+  );
+  const evalOk = healthLib.evaluateScannerWorkerHealth(
+    {
+      ...quotaWorker,
+      last_transcript_at: new Date(nowMs - 30_000).toISOString(),
+      last_error: null,
+    },
+    nowMs,
+  );
+  check(
+    'evaluateScannerWorkerHealth flags billing outage, stalled errors, and stale heartbeats instead of false-green online',
+    evalQuota.online === false &&
+      evalQuota.health === 'error' &&
+      evalQuota.billingIssue === true &&
+      evalQuota.reason === 'billing_or_auth' &&
+      evalStalled.online === false &&
+      evalStalled.health === 'error' &&
+      evalStalled.reason === 'stalled_errors' &&
+      evalOffline.online === false &&
+      evalOffline.health === 'offline' &&
+      evalOk.online === true &&
+      evalOk.health === 'ok',
+    { evalQuota, evalStalled, evalOffline, evalOk },
+  );
+
+  // GET /api/scanner/ingest surfaces truthful online=false + billingIssue=true
+  upstream = (url) => {
+    if (url.startsWith('https://fake.supabase.co/rest/v1/scanner_worker_status')) {
+      return json(200, [quotaWorker]);
+    }
+    if (url.startsWith('https://fake.supabase.co/rest/v1/reports')) {
+      return new Response('', { status: 200, headers: { 'content-range': '0-0/0' } });
+    }
+    return null;
+  };
+  r = await run('api/scanner/ingest.ts', 'GET', 'tok-off');
+  check(
+    'GET /api/scanner/ingest returns online=false, health=error, billingIssue=true on OpenAI quota exhaustion',
+    r.statusCode === 200 &&
+      r.data.online === false &&
+      r.data.health === 'error' &&
+      r.data.billingIssue === true &&
+      typeof r.data.issue === 'string' &&
+      /credits/i.test(r.data.issue),
+    r.data,
+  );
+
+  // Watchdog emails owner once per UTC day on outage and stays silent when healthy or during brief restart
+  const watchdogSent: { to: string; subject: string; idempotencyKey?: string; text: string }[] = [];
+  const makeWatchdogDb = (rows: unknown[]) =>
+    ({
+      from: () => ({
+        select: () => ({
+          order: () => ({
+            limit: async () => ({ data: rows, error: null }),
+          }),
+        }),
+      }),
+    }) as unknown as import('@supabase/supabase-js').SupabaseClient;
+
+  const wdOutage = await healthLib.checkScannerHealthAndAlert(makeWatchdogDb([quotaWorker]), {
+    nowMs,
+    send: async (to, mail, opts) => {
+      watchdogSent.push({ to, subject: mail.subject, idempotencyKey: opts?.idempotencyKey, text: mail.text });
+    },
+  });
+  const wdHealthy = await healthLib.checkScannerHealthAndAlert(
+    makeWatchdogDb([{ ...quotaWorker, last_error: null, last_transcript_at: new Date(nowMs - 20_000).toISOString() }]),
+    {
+      nowMs,
+      send: async (to, mail, opts) => {
+        watchdogSent.push({ to, subject: mail.subject, idempotencyKey: opts?.idempotencyKey, text: mail.text });
+      },
+    },
+  );
+  const wdBriefRestart = await healthLib.checkScannerHealthAndAlert(
+    makeWatchdogDb([{ ...quotaWorker, last_error: null, last_heartbeat_at: new Date(nowMs - 4 * 60_000).toISOString() }]),
+    {
+      nowMs,
+      send: async (to, mail, opts) => {
+        watchdogSent.push({ to, subject: mail.subject, idempotencyKey: opts?.idempotencyKey, text: mail.text });
+      },
+    },
+  );
+  check(
+    'checkScannerHealthAndAlert emails owner with daily idempotency key on outage and stays silent when healthy/redeploying',
+    wdOutage.alerted === true &&
+      wdHealthy.alerted === false &&
+      wdBriefRestart.alerted === false &&
+      watchdogSent.length === 1 &&
+      watchdogSent[0].to === 'sardoru@gmail.com' &&
+      watchdogSent[0].idempotencyKey === 'scanner-outage-railway-default-billing_or_auth-2026-12-15' &&
+      watchdogSent[0].text.includes('platform.openai.com/settings/organization/billing'),
+    { wdOutage, wdHealthy, wdBriefRestart, watchdogSent },
+  );
+
+  // Local Downtown pre-filter skips citywide non-downtown dispatches BEFORE calling OpenAI
+  let parseInvocations = 0;
+  const countingParse = async () => {
+    parseInvocations += 1;
+    return null;
+  };
+  const preNonDmc1 = await scannerLib.ingestScannerTransmission(
+    { transcript: 'This is 546 Bravo, accident coming eastbound I-40 at Covington Pike involving a white Subaru' },
+    { prefilter: true, parse: countingParse },
+  );
+  const preNonDmc2 = await scannerLib.ingestScannerTransmission(
+    { transcript: '644, can you have cars go by 39 Stewart Road and give me a call back at that cell number' },
+    { prefilter: true, parse: countingParse },
+  );
+  const preNonDmc3 = await scannerLib.ingestScannerTransmission(
+    { transcript: 'Caller reports suspicious vehicle parked in front of 4000 Winchester Rd near the store' },
+    { prefilter: true, parse: countingParse },
+  );
+  const preNonDmc4 = await scannerLib.ingestScannerTransmission(
+    { transcript: 'Accident reported at Poplar Ave and White Station with two vehicles blocking the lane' },
+    { prefilter: true, parse: countingParse },
+  );
+  check(
+    'Downtown pre-filter rejects non-downtown citywide calls (Covington Pike, Stewart Rd, in front of Winchester, Poplar & White Station) with 0 LLM calls',
+    preNonDmc1.action === 'ignored' &&
+      preNonDmc1.reason === 'outside_downtown_hint' &&
+      preNonDmc2.action === 'ignored' &&
+      preNonDmc2.reason === 'outside_downtown_hint' &&
+      preNonDmc3.action === 'ignored' &&
+      preNonDmc3.reason === 'outside_downtown_hint' &&
+      preNonDmc4.action === 'ignored' &&
+      preNonDmc4.reason === 'outside_downtown_hint' &&
+      parseInvocations === 0,
+    { preNonDmc1, preNonDmc2, preNonDmc3, preNonDmc4, parseInvocations },
+  );
+
+  // Downtown calls and context-linked follow-ups pass the pre-filter
+  const downtownSamples = [
+    'Crump 214 respond to Beale and 2nd for an assault in progress',
+    'Fight reported at 430 S Danny Thomas Blvd near Foote Homes',
+    'Hooded person at drive-thru at 263 East Butler Avenue',
+    'Fight reported on 100 block of Court St downtown',
+    'Commercial alarm motion at 706 Union Ave',
+    'Police requested at Walgreens on North Main Street',
+    'Crump 214, caller says suspect has a low haircut and black jacket',
+  ];
+  const allDowntownPass = downtownSamples.every((t) => !scannerLib.shouldPreFilterTranscript(t).skip);
+  const ctxFollowupPasses = !scannerLib.shouldPreFilterTranscript(
+    'Caller now says he is wearing a red hoodie and heading west on foot',
+    ['Crump 214 respond to Beale and 2nd for a fight in progress'],
+  ).skip;
+  const ctxOutsideBlocked = scannerLib.shouldPreFilterTranscript(
+    '546 Bravo accident eastbound I-40 at Covington Pike',
+    ['Crump 214 respond to Beale and 2nd for a fight in progress'],
+  ).skip;
+  check(
+    'Downtown pre-filter allows all DMC streets/precincts and context-linked follow-ups while blocking explicit outside-DMC calls',
+    allDowntownPass && ctxFollowupPasses && ctxOutsideBlocked,
+    { allDowntownPass, ctxFollowupPasses, ctxOutsideBlocked },
+  );
+
+  // Low-cost scannerModelChain & OpenAI 402 fast-fail & trailing-silence trimming
+  const prevScannerModel = process.env.OPENAI_SCANNER_MODEL;
+  delete process.env.OPENAI_SCANNER_MODEL;
+  const defaultScannerChain = openaiLib.scannerModelChain();
+  process.env.OPENAI_SCANNER_MODEL = 'gpt-4.1-nano';
+  const customScannerChain = openaiLib.scannerModelChain();
+  if (prevScannerModel !== undefined) process.env.OPENAI_SCANNER_MODEL = prevScannerModel;
+  else delete process.env.OPENAI_SCANNER_MODEL;
+  check(
+    'scannerModelChain defaults to gpt-4.1-mini → gpt-4o-mini and respects OPENAI_SCANNER_MODEL',
+    JSON.stringify(defaultScannerChain) === JSON.stringify(['gpt-4.1-mini', 'gpt-4o-mini']) &&
+      customScannerChain[0] === 'gpt-4.1-nano',
+    { defaultScannerChain, customScannerChain },
+  );
+
+  process.env.OPENAI_API_KEY = 'sk-test';
+  let openai402Hits = 0;
+  upstream = (url) => {
+    if (url.includes('api.openai.com/v1/responses')) {
+      openai402Hits += 1;
+      return json(402, { error: { message: quotaErrMsg } });
+    }
+    return null;
+  };
+  let caught402: unknown = null;
+  try {
+    await openaiLib.respond({
+      instructions: 'test',
+      input: 'test',
+      models: ['gpt-4.1-mini', 'gpt-4o-mini'],
+    });
+  } catch (err) {
+    caught402 = err;
+  }
+  check(
+    'openai.respond fast-fails on HTTP 402 without retrying fallback models and preserves upstreamStatus=402',
+    openai402Hits === 1 &&
+      caught402 instanceof openaiLib.UpstreamError &&
+      caught402.upstreamStatus === 402,
+    { openai402Hits, caught402 },
+  );
+
+  const fakeFrames = Array.from({ length: 30 }, (_, i) => Buffer.from([i]));
+  const trimmedFrames = workerMod.trimTrailingSilenceFrames(fakeFrames, 16, 3);
+  check(
+    'trimTrailingSilenceFrames strips excess trailing VAD silence frames down to 300ms post-roll',
+    trimmedFrames.length === 17 && trimmedFrames[0][0] === 0 && trimmedFrames[16][0] === 16,
+    { len: trimmedFrames.length },
+  );
 }
 
 // ---------------------------------------------------------------- Passkey QR code sign-in

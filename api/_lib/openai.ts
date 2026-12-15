@@ -12,6 +12,7 @@ export class UpstreamError extends Error {
   constructor(
     public status: number,
     message: string,
+    public upstreamStatus?: number,
   ) {
     super(message);
   }
@@ -24,6 +25,16 @@ export function modelChain(featureEnv?: string): string[] {
     process.env.OPENAI_TEXT_MODEL,
     'gpt-5.6-luna',
     'gpt-4.1-mini',
+  ].filter((m): m is string => Boolean(m && m.trim()));
+  return [...new Set(list.map((m) => m.trim()))];
+}
+
+/** Low-cost, fast model chain for high-volume police scanner dispatch parsing. */
+export function scannerModelChain(): string[] {
+  const list = [
+    process.env.OPENAI_SCANNER_MODEL,
+    'gpt-4.1-mini',
+    'gpt-4o-mini',
   ].filter((m): m is string => Boolean(m && m.trim()));
   return [...new Set(list.map((m) => m.trim()))];
 }
@@ -126,8 +137,8 @@ export async function respond(opts: RespondOptions): Promise<{ text: string; mod
       }
 
       const message = data.error?.message || `OpenAI error (${resp.status})`;
-      lastError = new UpstreamError(resp.status === 401 ? 503 : 502, message);
-      if (resp.status === 401 || resp.status === 429) throw lastError;
+      lastError = new UpstreamError(resp.status === 401 ? 503 : 502, message, resp.status);
+      if (resp.status === 401 || resp.status === 402 || resp.status === 429) throw lastError;
       // A 400 may just be an optional knob this model rejects: retry it bare
       // once. Anything else (unknown model, 5xx) moves on to the next model.
       if (resp.status === 400 && full && data.error?.code !== 'model_not_found') continue;

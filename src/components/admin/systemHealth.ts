@@ -1,5 +1,6 @@
 import type { SchemaCaps } from '../../lib/schema';
 import type { WsStatus } from '../../types';
+import type { ScannerWorkerTelemetry } from './useScannerStatus';
 
 /**
  * Integration health for the admin System tab.
@@ -82,7 +83,24 @@ function speechHealth(isDemo: boolean, tts: TtsStatus): Health {
   return { state: 'warning', label: 'Not configured' };
 }
 
-function scannerHealth(radio: RadioStatus): Health {
+export interface ScannerWorkerStatusInput {
+  loading: boolean;
+  data: ScannerWorkerTelemetry | null;
+}
+
+function scannerHealth(isDemo: boolean, radio: RadioStatus, worker?: ScannerWorkerStatusInput): Health {
+  if (!isDemo && worker) {
+    if (worker.loading && !worker.data) return { state: 'checking', label: 'Checking…' };
+    const data = worker.data;
+    if (data?.worker) {
+      const h = data.health ?? (data.online ? 'ok' : data.worker.status === 'error' ? 'error' : 'offline');
+      if (h === 'ok') return { state: 'ok', label: 'Listening' };
+      if (h === 'error') return { state: 'error', label: data.billingIssue ? 'No OpenAI credits' : 'Error' };
+      if (h === 'offline') return { state: 'error', label: 'Offline' };
+      if (h === 'degraded') return { state: 'warning', label: 'Reconnecting' };
+      if (h === 'idle') return { state: 'warning', label: 'Standby' };
+    }
+  }
   if (!radio.enabled) return { state: 'info', label: 'Off' };
   if (!radio.isLive) return { state: 'info', label: 'Paused' };
   if (radio.wsStatus === 'connected') return { state: 'ok', label: 'Connected' };
@@ -96,6 +114,7 @@ export function systemHealth(input: {
   live: LiveSessionStatus;
   tts: TtsStatus;
   radio: RadioStatus;
+  scannerWorker?: ScannerWorkerStatusInput;
 }): SystemHealth {
   return {
     database: databaseHealth(input.isDemo, input.caps),
@@ -103,7 +122,7 @@ export function systemHealth(input: {
     speech: speechHealth(input.isDemo, input.tts),
     // Resend keys live on the server and can't be probed from the browser.
     email: { state: 'info', label: input.isDemo ? 'Off in demo' : 'Server-side' },
-    scanner: scannerHealth(input.radio),
+    scanner: scannerHealth(input.isDemo, input.radio, input.scannerWorker),
   };
 }
 
@@ -148,6 +167,7 @@ export const ENV_EMAIL: EnvVar[] = [
 
 export const ENV_SCANNER: EnvVar[] = [
   { name: 'SCANNER_STREAM_URL', where: 'server', note: 'live scanner MP3/Icecast/HLS URL (or Broadcastify Premium auth)' },
+  { name: 'OPENAI_SCANNER_MODEL', where: 'server', optional: true, note: 'dispatch parser model (default gpt-4.1-mini)' },
   { name: 'SCANNER_INGEST_SECRET', where: 'server', optional: true, note: 'worker bearer token (falls back to CRON_SECRET)' },
   { name: 'VITE_RADIO_WS_URL', where: 'client', optional: true, note: 'optional live ticker WebSocket' },
 ];
