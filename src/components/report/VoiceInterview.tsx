@@ -19,6 +19,7 @@ import { ElevenSession } from '../../lib/elevenSession';
 import { LiveSession, type CapturedReport, type LiveCallbacks, type LiveStatus } from '../../lib/live';
 import { ApiError, apiFetch } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { useVoice } from '../../context/VoiceContext';
 import type { Place } from '../../lib/geo';
 import { cn, shortAddress } from '../../lib/format';
@@ -104,6 +105,7 @@ export default function VoiceInterview({
 }: VoiceInterviewProps) {
   const { isDemo, role } = useAuth();
   const { unlock, prefs, info } = useVoice();
+  const wide = useMediaQuery('(min-width: 640px)');
   const [config, setConfig] = useState<VoiceConfig | null>(null);
   const [problem, setProblem] = useState<ConfigProblem | null>(null);
   const [checkNonce, setCheckNonce] = useState(0);
@@ -309,10 +311,10 @@ export default function VoiceInterview({
   return (
     <div className="grid gap-6 lg:grid-cols-[1.15fr_1fr]">
       {/* Conversation */}
-      <div className="card flex min-h-[560px] flex-col overflow-hidden">
-        <div className="relative flex flex-col items-center border-b border-line bg-brand-night px-6 pb-6 pt-8 text-center">
-          <VoiceOrb mode={orbMode} levels={levels} size={200} />
-          <p className="mt-4 text-[15px] font-semibold text-white">
+      <div className="card flex min-h-[420px] flex-col overflow-hidden sm:min-h-[560px]">
+        <div className="relative flex flex-col items-center border-b border-line bg-brand-night px-4 pb-4 pt-5 text-center sm:px-6 sm:pb-6 sm:pt-8">
+          <VoiceOrb mode={orbMode} levels={levels} size={wide ? 200 : 132} />
+          <p className="mt-3 text-[15px] sm:mt-4 font-semibold text-white">
             {connecting
               ? 'Connecting to the interviewer…'
               : connected
@@ -333,7 +335,7 @@ export default function VoiceInterview({
                 : 'Checking the voice line…'}
           </p>
 
-          <div className="mt-5 flex items-center gap-3">
+          <div className="mt-4 flex items-center gap-3 sm:mt-5">
             {connected || connecting ? (
               <>
                 <button
@@ -369,7 +371,7 @@ export default function VoiceInterview({
           </div>
         </div>
 
-        <div ref={scroller} className="scrollbar-thin min-h-[180px] flex-1 space-y-3 overflow-y-auto px-5 py-4" aria-live="polite">
+        <div ref={scroller} className="scrollbar-thin min-h-[140px] flex-1 space-y-3 overflow-y-auto px-4 py-3 sm:min-h-[180px] sm:px-5 sm:py-4" aria-live="polite">
           {lines.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center py-6 text-center">
               <ShieldCheck className="mb-2 h-6 w-6 text-accent" />

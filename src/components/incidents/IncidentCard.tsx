@@ -27,7 +27,7 @@ export default function IncidentCard({ incident: i, now, selected, onClick, repo
       onClick={onClick}
       aria-pressed={selected}
       className={cn(
-        'group relative w-full rounded-2xl border p-3.5 text-left transition-all',
+        'group relative w-full rounded-2xl border p-3 text-left transition-all lg:p-3.5',
         selected
           ? 'border-accent bg-accent-soft/60 shadow-[0_0_0_1px_var(--accent)]'
           : 'border-line bg-surface hover:border-line-strong hover:shadow-[var(--sh-card)]',
@@ -38,7 +38,10 @@ export default function IncidentCard({ incident: i, now, selected, onClick, repo
         <span className="absolute inset-y-3 left-0 w-1 rounded-r-full bg-red-500" aria-hidden />
       )}
       <div className="flex items-start gap-3">
-        <CategoryIcon category={i.category} priority={i.priority} size={compact ? 'sm' : 'md'} />
+        {/* Phones drop the icon: the priority badge and category name already say it, and the text gets the width. */}
+        <span className="hidden flex-shrink-0 lg:block">
+          <CategoryIcon category={i.category} priority={i.priority} size={compact ? 'sm' : 'md'} />
+        </span>
         <div className="min-w-0 flex-1">
           <div className={cn('flex items-center gap-1.5', closable && 'pr-7')}>
             <PriorityBadge priority={i.priority} />
@@ -53,7 +56,7 @@ export default function IncidentCard({ incident: i, now, selected, onClick, repo
               {distance && <span className="flex-shrink-0 text-subtle">· {distance}</span>}
             </div>
           )}
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 lg:mt-2">
             <StatusPill status={i.status} reporterView={reporterView} />
             <FlagTags incident={i} />
             {!compact && (i.subjects.length > 0 || i.vehicles.length > 0 || photoCount > 0) && (
@@ -80,7 +83,13 @@ export default function IncidentCard({ incident: i, now, selected, onClick, repo
             )}
           </div>
           {!reporterView && !compact && (
-            <p className="mt-2 truncate text-[12px] text-subtle">
+            <p
+              className={cn(
+                'mt-1.5 truncate text-[12px] text-subtle lg:mt-2',
+                // On phones, skip "MPD Police Scanner" when the Police scanner tag already says it.
+                i.source === 'scanner' && !i.assignedName && 'hidden lg:block',
+              )}
+            >
               {i.source === 'scanner' ? i.reporterName : i.source === 'officer' ? 'Officer report' : i.reporterName}
               {i.assignedName && <> · <span className="text-ink-2">{i.assignedName}</span></>}
             </p>

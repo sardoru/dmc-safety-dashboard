@@ -3,6 +3,30 @@
 All notable changes to the Core Downtown Memphis Safety Dashboard. Format follows
 [Keep a Changelog](https://keepachangelog.com/); newest first.
 
+## [0.4.16] — 2026-12-16 — A compact Operations Center and Report page on phones
+
+> No migration.
+
+### Changed
+- **On a phone, the top of the Operations Center is one slim row,** so the first report shows
+  right under it instead of halfway down the screen. From left to right:
+  - **Queue · Map · Activity** as icons; the open one also shows its name.
+  - **A list picker** for Open, Mine, All and Closed, each with its count.
+  - **Search** (Queue only). It opens the search box and the filter button; folded away, a
+    "Filtered · N shown · Clear" line stays at the top of the list while a search or filter is on.
+  - **Summary,** with the number of P1–P2 open reports. It opens a sheet with all six numbers
+    (New, Open, P1–P2 open, Time to ack, Reports 24h, Lookouts), spoken alerts on or off, and the
+    shift briefing.
+- **No "Enable audio" banner on phones.** With spoken alerts on, the first tap anywhere on the page
+  readies the audio.
+- **Report cards are tighter on phones and tablets:** a little less padding, no category icon (the
+  priority badge and category name say the same), and no "MPD Police Scanner" line when the Police
+  scanner tag is already there.
+- **The Report page on a phone** lists Voice, Guided form and Quick alert as compact rows instead of
+  three tall picture cards, leaves out the intro line, and has a smaller voice-interview panel.
+  Pages also have a little less space at the top on phones.
+- Desktop is unchanged.
+
 ## [0.4.15] — 2026-12-16 — Close out reports in the Operations Center queue
 
 > No migration.

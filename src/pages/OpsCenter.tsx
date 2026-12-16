@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Bell, BellOff, FlaskConical, Funnel, Inbox, List, Map as MapIcon, Activity, Search, X } from 'lucide-react';
+import { Bell, BellOff, ChevronDown, FlaskConical, Funnel, Gauge, Inbox, List, Map as MapIcon, Activity, Search, X } from 'lucide-react';
 import { useIncidents } from '../context/IncidentContext';
 import { useBolos } from '../context/BoloContext';
 import { useVoice } from '../context/VoiceContext';
@@ -111,6 +111,9 @@ export default function OpsCenter() {
   const [focus, setFocus] = useState<MapFocus | null>(null);
   const [mobileTab, setMobileTab] = useState<'queue' | 'map' | 'activity'>('queue');
   const [showFilters, setShowFilters] = useState(false);
+  // Phone layout: search/filters and the stats sheet stay folded away until asked for.
+  const [mobileSearch, setMobileSearch] = useState(false);
+  const [statsOpen, setStatsOpen] = useState(false);
 
   const [initialPanels] = useState(readInitialPanelState);
   const [leftOpen, setLeftOpen] = useState(initialPanels.left);
@@ -232,15 +235,28 @@ export default function OpsCenter() {
   };
 
   const filtersActive = priorities.length > 0 || category !== 'all';
+  const searching = query.trim().length > 0 || filtersActive;
+  const clearSearch = () => {
+    setQuery('');
+    setPriorities([]);
+    setCategory('all');
+  };
+
+  // Phones: any tap on the page unlocks audio for spoken alerts, so there's no banner to click.
+  const primeAudio = () => {
+    if (prefs.alerts && !audioReady) unlock();
+  };
 
   // ── Pieces ──────────────────────────────────────────────────────────────
   const queuePanel = (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex-shrink-0 space-y-2.5 border-b border-line p-3">
+      {(desktop || mobileSearch) && (
+      <div className={cn('flex-shrink-0 space-y-2.5 border-b border-line', desktop ? 'p-3' : 'px-3 py-2')}>
         <div className="flex items-center gap-2">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle" />
             <input
+              autoFocus={!desktop}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search reports, places, refs…"
@@ -267,19 +283,21 @@ export default function OpsCenter() {
             {filtersActive && <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-accent" />}
           </button>
         </div>
-        <Segmented<View>
-          size="sm"
-          label="Queue view"
-          className="w-full [&>button]:flex-1"
-          value={view}
-          onChange={setView}
-          options={[
-            { value: 'open', label: 'Open', count: counts.open },
-            { value: 'mine', label: 'Mine', count: counts.mine },
-            { value: 'all', label: 'All' },
-            { value: 'closed', label: 'Closed' },
-          ]}
-        />
+        {desktop && (
+          <Segmented<View>
+            size="sm"
+            label="Queue view"
+            className="w-full [&>button]:flex-1"
+            value={view}
+            onChange={setView}
+            options={[
+              { value: 'open', label: 'Open', count: counts.open },
+              { value: 'mine', label: 'Mine', count: counts.mine },
+              { value: 'all', label: 'All' },
+              { value: 'closed', label: 'Closed' },
+            ]}
+          />
+        )}
         {showFilters && (
           <div className="animate-slide-up space-y-2 pt-1">
             <div className="flex flex-wrap gap-1.5">
@@ -317,7 +335,19 @@ export default function OpsCenter() {
           </div>
         )}
       </div>
-      <div className="scrollbar-thin min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+      )}
+      <div className={cn('scrollbar-thin min-h-0 flex-1 space-y-2 overflow-y-auto', desktop ? 'p-3' : 'px-2.5 py-2')}>
+        {!desktop && !mobileSearch && searching && (
+          <div className="flex items-center gap-2 rounded-xl bg-accent-soft/60 px-3 py-1.5 text-[12px] text-ink-2">
+            <Funnel className="h-3.5 w-3.5 flex-shrink-0 text-accent-strong" aria-hidden />
+            <button type="button" onClick={() => setMobileSearch(true)} className="min-w-0 flex-1 truncate text-left">
+              Filtered{query.trim() ? ` · “${query.trim()}”` : ''} · {queue.length} shown
+            </button>
+            <button type="button" onClick={clearSearch} className="flex-shrink-0 font-semibold text-muted hover:text-ink">
+              Clear
+            </button>
+          </div>
+        )}
         {loading ? (
           Array.from({ length: 5 }).map((_, k) => <Skeleton key={k} className="h-28 rounded-2xl" />)
         ) : queue.length === 0 && hiddenHere.length > 0 && !query && !filtersActive ? (
@@ -383,9 +413,55 @@ export default function OpsCenter() {
     </div>
   );
 
+  const scannerIssue = Boolean(
+    !isDemo && scannerWorker.data?.worker && (scannerWorker.data.health === 'error' || scannerWorker.data.health === 'offline'),
+  );
+  const migrationIssue = !isDemo && caps.checked && !caps.v2;
+  const notices = (
+    <>
+        {!isDemo &&
+          scannerWorker.data?.worker &&
+          (scannerWorker.data.health === 'error' || scannerWorker.data.health === 'offline') && (
+            <Banner
+              tone="danger"
+              className={desktop ? 'mt-3' : undefined}
+              title={
+                scannerWorker.data.billingIssue
+                  ? 'Police scanner auto-logger paused — OpenAI credits exhausted'
+                  : scannerWorker.data.health === 'offline'
+                    ? 'Police scanner auto-logger is offline'
+                    : 'Police scanner auto-logger error'
+              }
+              action={
+                role === 'admin' ? (
+                  <ButtonLink to="/admin?tab=system" size="xs" variant="secondary">
+                    System status
+                  </ButtonLink>
+                ) : undefined
+              }
+            >
+              {scannerWorker.data.issue || 'Automated scanner reports are paused.'}{' '}
+              {scannerWorker.data.worker.last_transcript_at && (
+                <span>
+                  Last transcript: {timeAgo(new Date(scannerWorker.data.worker.last_transcript_at).getTime(), now)}.{' '}
+                </span>
+              )}
+              Manual reports and live scanner audio continue to work.
+            </Banner>
+          )}
+        {!isDemo && caps.checked && !caps.v2 && (
+          <Banner tone="warning" className={desktop ? 'mt-3' : undefined} title="Database migration 0002 not applied">
+            Priorities, structured descriptions, the timeline and the Lookout board are limited until an admin runs{' '}
+            <code className="font-mono text-[12px]">supabase/migrations/0002_incidents_bolos.sql</code>.
+          </Banner>
+        )}
+    </>
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* Command bar */}
+      {/* Command bar (desktop; phones get the one-row toolbar below) */}
+      {desktop && (
       <div className="flex-shrink-0 border-b border-line bg-surface/70 px-3 py-3 backdrop-blur sm:px-5">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -441,43 +517,9 @@ export default function OpsCenter() {
             </Button>
           </div>
         )}
-        {!isDemo &&
-          scannerWorker.data?.worker &&
-          (scannerWorker.data.health === 'error' || scannerWorker.data.health === 'offline') && (
-            <Banner
-              tone="danger"
-              className="mt-3"
-              title={
-                scannerWorker.data.billingIssue
-                  ? 'Police scanner auto-logger paused — OpenAI credits exhausted'
-                  : scannerWorker.data.health === 'offline'
-                    ? 'Police scanner auto-logger is offline'
-                    : 'Police scanner auto-logger error'
-              }
-              action={
-                role === 'admin' ? (
-                  <ButtonLink to="/admin?tab=system" size="xs" variant="secondary">
-                    System status
-                  </ButtonLink>
-                ) : undefined
-              }
-            >
-              {scannerWorker.data.issue || 'Automated scanner reports are paused.'}{' '}
-              {scannerWorker.data.worker.last_transcript_at && (
-                <span>
-                  Last transcript: {timeAgo(new Date(scannerWorker.data.worker.last_transcript_at).getTime(), now)}.{' '}
-                </span>
-              )}
-              Manual reports and live scanner audio continue to work.
-            </Banner>
-          )}
-        {!isDemo && caps.checked && !caps.v2 && (
-          <Banner tone="warning" className="mt-3" title="Database migration 0002 not applied">
-            Priorities, structured descriptions, the timeline and the Lookout board are limited until an admin runs{' '}
-            <code className="font-mono text-[12px]">supabase/migrations/0002_incidents_bolos.sql</code>.
-          </Banner>
-        )}
+        {notices}
       </div>
+      )}
 
       {desktop ? (
         <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -539,25 +581,132 @@ export default function OpsCenter() {
           </aside>
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex-shrink-0 border-b border-line bg-surface px-3 py-2" data-tour="ops-mobile-tabs">
+        <div className="flex min-h-0 flex-1 flex-col" onClickCapture={primeAudio}>
+          {/* One-row toolbar: view · list filter · search · summary */}
+          <div className="flex flex-shrink-0 items-center gap-1.5 border-b border-line bg-surface px-2.5 py-1.5" data-tour="ops-mobile-tabs">
+            <h1 className="sr-only">Operations Center</h1>
             <Segmented
+              size="sm"
               label="Ops view"
-              className="w-full [&>button]:flex-1"
+              className="flex-shrink-0"
               value={mobileTab}
-              onChange={setMobileTab}
-              options={[
-                { value: 'queue', label: 'Queue', icon: <List className="h-4 w-4" />, count: counts.open },
-                { value: 'map', label: 'Map', icon: <MapIcon className="h-4 w-4" /> },
-                { value: 'activity', label: 'Activity', icon: <Activity className="h-4 w-4" /> },
-              ]}
+              onChange={(t) => {
+                setMobileTab(t);
+                if (t !== 'queue') setMobileSearch(false);
+              }}
+              options={(
+                [
+                  { value: 'queue', label: 'Queue', icon: <List className="h-4 w-4" /> },
+                  { value: 'map', label: 'Map', icon: <MapIcon className="h-4 w-4" /> },
+                  { value: 'activity', label: 'Activity', icon: <Activity className="h-4 w-4" /> },
+                ] as const
+              ).map((o) => ({
+                value: o.value,
+                icon: o.icon,
+                // Only the open tab spells out its name, to keep the row to one line.
+                label: mobileTab === o.value ? <span className="max-[374px]:sr-only">{o.label}</span> : <span className="sr-only">{o.label}</span>,
+              }))}
             />
+            {mobileTab === 'activity' ? (
+              <div className="min-w-0 flex-1" />
+            ) : (
+              <label className="relative min-w-0 flex-1">
+                <span className="sr-only">Which reports</span>
+                <select
+                  value={view}
+                  onChange={(e) => setView(e.target.value as View)}
+                  className="h-8 w-full appearance-none truncate rounded-xl border border-line bg-surface-2 pl-2.5 pr-7 text-[12.5px] font-semibold text-ink outline-none focus-visible:border-accent"
+                >
+                  <option value="open">Open · {counts.open}</option>
+                  <option value="mine">Mine · {counts.mine}</option>
+                  <option value="all">All · {counts.all}</option>
+                  <option value="closed">Closed · {counts.closed}</option>
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle" aria-hidden />
+              </label>
+            )}
+            {mobileTab === 'queue' && (
+              <button
+                type="button"
+                onClick={() => setMobileSearch((o) => !o)}
+                className={cn(
+                  'relative flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-xl border transition-colors',
+                  mobileSearch || searching ? 'border-accent bg-accent-soft text-accent-strong' : 'border-line text-muted hover:text-ink',
+                )}
+                aria-label={mobileSearch ? 'Hide search and filters' : 'Search and filter'}
+                aria-expanded={mobileSearch}
+                title="Search and filter"
+              >
+                <Search className="h-4 w-4" />
+                {searching && <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-accent" />}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setStatsOpen(true)}
+              className="relative flex h-8 flex-shrink-0 items-center gap-1 rounded-xl border border-line px-2 text-muted transition-colors hover:text-ink"
+              aria-label={`Summary, spoken alerts and shift briefing · ${kpi.urgent} high-priority open`}
+              title="Summary, alerts and briefing"
+              data-tour="ops-voice-tools"
+            >
+              <Gauge className="h-4 w-4" />
+              {kpi.urgent > 0 && <span className="text-[12px] font-bold tabular text-amber-600 dark:text-amber-400">{kpi.urgent}</span>}
+            </button>
           </div>
+          {(scannerIssue || migrationIssue) && <div className="flex-shrink-0 space-y-2 border-b border-line bg-surface px-3 py-2">{notices}</div>}
           <div className="min-h-0 flex-1 bg-surface">
             {mobileTab === 'queue' && <div className="h-full" data-tour="ops-queue">{queuePanel}</div>}
             {mobileTab === 'map' && <div className="h-full" data-tour="ops-map">{map}</div>}
             {mobileTab === 'activity' && activity}
           </div>
+          <Sheet open={statsOpen} onClose={() => setStatsOpen(false)} label="Operations summary">
+            <div className="scrollbar-thin space-y-4 overflow-y-auto px-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-3">
+              <div>
+                <p className="eyebrow">Public Safety · Live</p>
+                <h2 className="text-lg font-bold tracking-tight text-ink">Operations Center</h2>
+              </div>
+              <div className="grid grid-cols-2 gap-2" data-tour="ops-kpis">
+                <Kpi label="New" value={kpi.newCount} tone={kpi.newCount ? 'danger' : undefined} pulse={kpi.newCount > 0} hint="awaiting pickup" />
+                <Kpi label="Open" value={kpi.open} hint="new · ack · responding" />
+                <Kpi label="P1–P2 open" value={kpi.urgent} tone={kpi.urgent ? 'warning' : undefined} hint="high priority" />
+                <Kpi label="Time to ack" value={durationShort(kpi.ack)} hint="median, last 24h" tone="accent" />
+                <Kpi label="Reports 24h" value={kpi.day} hint={`${businesses.length} member businesses`} />
+                <Kpi label="Lookouts" value={activeBolos.length} hint="active BOLOs" />
+              </div>
+              <div className="flex items-center gap-3 rounded-2xl border border-line px-3.5 py-2.5">
+                {prefs.alerts ? <Bell className="h-4 w-4 flex-shrink-0 text-accent-strong" aria-hidden /> : <BellOff className="h-4 w-4 flex-shrink-0 text-muted" aria-hidden />}
+                <div className="min-w-0 flex-1">
+                  <p className="text-[13px] font-semibold text-ink">Spoken alerts {prefs.alerts ? 'on' : 'off'}</p>
+                  <p className="truncate text-[12px] text-subtle">{prefs.alerts && !audioReady ? 'Tap Enable audio so this phone can speak' : `Voice: ${voiceLabel}`}</p>
+                </div>
+                {prefs.alerts && !audioReady ? (
+                  <Button size="xs" onClick={unlock}>
+                    Enable audio
+                  </Button>
+                ) : (
+                  <Button size="xs" variant="secondary" onClick={toggleAlerts}>
+                    Turn {prefs.alerts ? 'off' : 'on'}
+                  </Button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <BriefingPlayer />
+                {simulateIncoming && (
+                  <Button
+                    variant="ghost"
+                    icon={<FlaskConical className="h-4 w-4" />}
+                    onClick={() => {
+                      unlock();
+                      simulateIncoming();
+                      setStatsOpen(false);
+                    }}
+                  >
+                    Simulate report
+                  </Button>
+                )}
+              </div>
+            </div>
+          </Sheet>
           <Sheet open={Boolean(selected)} onClose={() => setSelectedId(null)} label={selected ? `Report ${selected.ref}` : 'Report'}>
             {selected && <IncidentDetail key={selected.id} incident={selected} mode="officer" now={now} onClose={() => setSelectedId(null)} />}
           </Sheet>

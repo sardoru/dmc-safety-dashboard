@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, CirclePlay, Keyboard, Mic, Store, Zap } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChevronRight, CirclePlay, Keyboard, Mic, Store, Zap } from 'lucide-react';
 import type { Incident } from '../types';
 import { REPORT_FILM_DURATION } from '../film/filmMeta';
 import { formatTime } from '../film/time';
@@ -8,6 +8,7 @@ import { useAuth } from '../context/AuthContext';
 import { useIncidents } from '../context/IncidentContext';
 import { useProfile } from '../context/ProfileContext';
 import { useToast } from '../context/ToastContext';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import type { CapturedReport } from '../lib/live';
 import { currentPosition, isWithinDmcBounds, reverseGeocode, type Place } from '../lib/geo';
 import { speech } from '../lib/speech';
@@ -106,6 +107,7 @@ export default function ReportCenter() {
   const { profile } = useProfile();
   const { push: pushToast } = useToast();
   const officer = role === 'officer' || role === 'admin';
+  const wide = useMediaQuery('(min-width: 640px)');
   const initialMode = params.get('mode');
   const [step, setStep] = useState<Step>(() =>
     initialMode === 'voice' || initialMode === 'form' || initialMode === 'quick' ? initialMode : 'choose',
@@ -396,7 +398,8 @@ export default function ReportCenter() {
           eyebrow={step === 'choose' ? 'Downtown safety network' : 'New report'}
           title={title}
           description={
-            step === 'choose'
+            // Phones skip the intro line; the note under the options says where reports go.
+            step === 'choose' && wide
               ? 'Suspicious person, a crime, something that doesn’t feel right — it goes straight to the Downtown public-safety officers watching the dashboard.'
               : undefined
           }
@@ -420,7 +423,7 @@ export default function ReportCenter() {
       )}
 
       {step === 'choose' && (
-        <div className="space-y-6">
+        <div className="space-y-4 sm:space-y-6">
           <EmergencyCallout />
           {needsStorefront && (
             <Banner
@@ -436,7 +439,7 @@ export default function ReportCenter() {
               With your business location saved, reports can be pinned to your door in one tap.
             </Banner>
           )}
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="grid gap-2.5 md:grid-cols-3 md:gap-4">
             {METHODS.map((m) => {
               const Icon = m.icon;
               return (
@@ -445,11 +448,21 @@ export default function ReportCenter() {
                   type="button"
                   onClick={() => go(m.mode)}
                   className={cn(
-                    'group card relative flex flex-col overflow-hidden p-0 text-left transition-all hover:-translate-y-0.5 hover:border-line-strong hover:shadow-pop',
+                    'group card relative flex items-center overflow-hidden p-0 text-left transition-all hover:-translate-y-0.5 hover:border-line-strong hover:shadow-pop md:flex-col md:items-stretch',
                     m.mode === 'voice' && 'ring-1 ring-[var(--accent)]',
                   )}
                 >
-                  <div className={cn('relative flex h-40 items-center justify-center overflow-hidden', m.mode === 'voice' ? 'bg-brand-night' : 'bg-surface-2')}>
+                  {/* Phones: a compact row with a small icon instead of the illustration. */}
+                  <span
+                    className={cn(
+                      'ml-3.5 flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl md:hidden',
+                      m.mode === 'voice' ? 'bg-gold-400 text-navy-900' : 'bg-accent-soft text-accent-strong',
+                    )}
+                    aria-hidden
+                  >
+                    <Icon className="h-5 w-5" />
+                  </span>
+                  <div className={cn('relative hidden h-40 items-center justify-center overflow-hidden md:flex', m.mode === 'voice' ? 'bg-brand-night' : 'bg-surface-2')}>
                     <BrandImage
                       name={m.image}
                       width={240}
@@ -465,15 +478,19 @@ export default function ReportCenter() {
                       <span className="absolute left-3 top-3 rounded-full bg-gold-400 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-navy-900">{m.badge}</span>
                     )}
                   </div>
-                  <div className="flex flex-1 flex-col p-5">
-                    <p className="flex items-center gap-2 text-[16px] font-bold text-ink">
-                      <Icon className="h-4.5 w-4.5 text-accent-strong" /> {m.title}
+                  <div className="flex min-w-0 flex-1 flex-col px-3.5 py-3 md:p-5">
+                    <p className="flex items-center gap-2 text-[15px] font-bold text-ink md:text-[16px]">
+                      <Icon className="hidden h-4.5 w-4.5 text-accent-strong md:block" /> {m.title}
+                      {m.badge && (
+                        <span className="rounded-full bg-gold-400 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-navy-900 md:hidden">{m.badge}</span>
+                      )}
                     </p>
-                    <p className="mt-1.5 flex-1 text-[13px] leading-relaxed text-muted">{m.body}</p>
-                    <span className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-ink">
+                    <p className="mt-0.5 line-clamp-2 flex-1 text-[12.5px] leading-snug text-muted md:mt-1.5 md:line-clamp-none md:text-[13px] md:leading-relaxed">{m.body}</p>
+                    <span className="mt-4 hidden items-center gap-1.5 text-sm font-semibold text-ink md:inline-flex">
                       {m.cta} <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
                     </span>
                   </div>
+                  <ChevronRight className="mr-3 h-5 w-5 flex-shrink-0 text-subtle md:hidden" aria-hidden />
                 </button>
               );
             })}
