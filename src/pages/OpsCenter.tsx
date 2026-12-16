@@ -15,6 +15,9 @@ import { cn, durationShort, median, shortAddress, timeAgo } from '../lib/format'
 import { useScannerStatus } from '../components/admin/useScannerStatus';
 import IncidentMap, { type MapFocus } from '../components/map/IncidentMap';
 import IncidentCard from '../components/incidents/IncidentCard';
+import DismissibleCard from '../components/incidents/DismissibleCard';
+import { useHiddenReports } from '../hooks/useHiddenReports';
+import { useToast } from '../context/ToastContext';
 import IncidentDetail from '../components/incidents/IncidentDetail';
 import ActivityFeed from '../components/incidents/ActivityFeed';
 import SlideRail from '../components/ops/SlideRail';
@@ -96,6 +99,9 @@ export default function OpsCenter() {
   const { entries: scanner } = useRadio();
   const scannerWorker = useScannerStatus(!isDemo, 120_000);
   const businesses = useBusinesses();
+  const toast = useToast();
+  // Reports this member closed out of their own queue (left list only).
+  const { hidden, hide, unhide } = useHiddenReports(userId);
 
   const [view, setView] = useState<View>('open');
   const [priorities, setPriorities] = useState<Priority[]>([]);
@@ -149,21 +155,44 @@ export default function OpsCenter() {
   }, [incidents, now]);
 
   // ── Queue ───────────────────────────────────────────────────────────────
+  // The queue leaves out reports this member hid; the map, KPIs and Live
+  // activity still use every report.
+  const queueIncidents = useMemo(() => incidents.filter((i) => !(i.id in hidden)), [incidents, hidden]);
+
   const counts = useMemo(
     () => ({
-      open: incidents.filter((i) => isOpen(i.status)).length,
-      all: incidents.length,
-      mine: incidents.filter((i) => i.assignedTo && i.assignedTo === userId && isOpen(i.status)).length,
-      closed: incidents.filter((i) => !isOpen(i.status)).length,
+      open: queueIncidents.filter((i) => isOpen(i.status)).length,
+      all: queueIncidents.length,
+      mine: queueIncidents.filter((i) => i.assignedTo && i.assignedTo === userId && isOpen(i.status)).length,
+      closed: queueIncidents.filter((i) => !isOpen(i.status)).length,
     }),
-    [incidents, userId],
+    [queueIncidents, userId],
   );
 
-  const queue = useMemo(() => {
-    const list = incidents.filter((i) => {
+  const inView = useCallback(
+    (i: Incident) => {
       if (view === 'open' && !isOpen(i.status)) return false;
       if (view === 'closed' && isOpen(i.status)) return false;
       if (view === 'mine' && !(i.assignedTo === userId && isOpen(i.status))) return false;
+      return true;
+    },
+    [view, userId],
+  );
+
+  // Hidden reports that would otherwise show in this tab, so they can be brought back.
+  const hiddenHere = useMemo(() => incidents.filter((i) => i.id in hidden && inView(i)).map((i) => i.id), [incidents, hidden, inView]);
+
+  const hideReport = useCallback(
+    (id: string) => {
+      hide(id);
+      toast.push({ title: 'Hidden from your list', action: { label: 'Undo', onClick: () => unhide(id) }, duration: 4000 });
+    },
+    [hide, unhide, toast],
+  );
+
+  const queue = useMemo(() => {
+    const list = queueIncidents.filter((i) => {
+      if (!inView(i)) return false;
       if (priorities.length && !priorities.includes(i.priority)) return false;
       if (category !== 'all' && i.category !== category) return false;
       return matches(i, query.trim());
@@ -174,7 +203,7 @@ export default function OpsCenter() {
       return list.sort((a, b) => flagged(a) - flagged(b) || a.priority - b.priority || rank(a) - rank(b) || b.createdAt - a.createdAt);
     }
     return list.sort((a, b) => b.createdAt - a.createdAt);
-  }, [incidents, view, priorities, category, query, userId]);
+  }, [queueIncidents, inView, view, priorities, category, query]);
 
   const select = useCallback(
     (id: string) => {
@@ -291,6 +320,14 @@ export default function OpsCenter() {
       <div className="scrollbar-thin min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
         {loading ? (
           Array.from({ length: 5 }).map((_, k) => <Skeleton key={k} className="h-28 rounded-2xl" />)
+        ) : queue.length === 0 && hiddenHere.length > 0 && !query && !filtersActive ? (
+          <EmptyState
+            compact
+            illustration="illoAllClear"
+            icon={<Inbox className="h-6 w-6" />}
+            title="All caught up"
+            body="You've hidden every report in this list."
+          />
         ) : queue.length === 0 ? (
           <EmptyState
             compact
@@ -301,8 +338,18 @@ export default function OpsCenter() {
           />
         ) : (
           queue.map((i) => (
-            <IncidentCard key={i.id} incident={i} now={now} selected={i.id === selectedId} onClick={() => select(i.id)} />
+            <DismissibleCard key={i.id} label={i.title} onDismiss={() => hideReport(i.id)}>
+              <IncidentCard incident={i} now={now} selected={i.id === selectedId} onClick={() => select(i.id)} closable />
+            </DismissibleCard>
           ))
+        )}
+        {!loading && hiddenHere.length > 0 && (
+          <p className="pt-1 text-center text-[12px] text-subtle">
+            {hiddenHere.length} hidden from your list ·{' '}
+            <button type="button" onClick={() => unhide(hiddenHere)} className="font-semibold text-muted hover:text-ink hover:underline">
+              Show them
+            </button>
+          </p>
         )}
       </div>
     </div>

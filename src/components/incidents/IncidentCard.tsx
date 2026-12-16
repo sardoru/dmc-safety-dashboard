@@ -13,9 +13,11 @@ interface IncidentCardProps {
   reporterView?: boolean;
   distance?: string;
   compact?: boolean;
+  /** Leave room in the top-right corner for a close (X) button laid over the card. */
+  closable?: boolean;
 }
 
-export default function IncidentCard({ incident: i, now, selected, onClick, reporterView, distance, compact }: IncidentCardProps) {
+export default function IncidentCard({ incident: i, now, selected, onClick, reporterView, distance, compact, closable }: IncidentCardProps) {
   const fresh = i.status === 'active' && now - i.createdAt < 10 * 60_000;
   // Other members' reports carry a count, not the photos.
   const photoCount = i.photoCount ?? i.photos.length;
@@ -38,7 +40,7 @@ export default function IncidentCard({ incident: i, now, selected, onClick, repo
       <div className="flex items-start gap-3">
         <CategoryIcon category={i.category} priority={i.priority} size={compact ? 'sm' : 'md'} />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
+          <div className={cn('flex items-center gap-1.5', closable && 'pr-7')}>
             <PriorityBadge priority={i.priority} />
             <span className="truncate text-[12px] font-medium text-muted">{categoryMeta(i.category).short}</span>
             <span className="ml-auto flex-shrink-0 text-[12px] text-subtle tabular">{timeAgo(i.createdAt, now)}</span>

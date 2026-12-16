@@ -3,6 +3,19 @@
 All notable changes to the Core Downtown Memphis Safety Dashboard. Format follows
 [Keep a Changelog](https://keepachangelog.com/); newest first.
 
+## [0.4.15] — 2026-12-16 — Close out reports in the Operations Center queue
+
+> No migration.
+
+### Added
+- **Each report in the Operations Center queue has an X to hide it,** and on a phone or tablet a
+  swipe right does the same. It tidies only your own list on that device: the report, its status,
+  the map, the numbers at the top, Live activity and everyone else's queue stay as they were.
+  - The tab counts (Open, Mine) leave hidden reports out.
+  - "Hidden from your list" shows for a few seconds with **Undo**.
+  - Under the list, "N hidden from your list · Show them" brings back the ones hidden in that tab.
+  - Hides are kept in the browser per signed-in member and forgotten after 60 days.
+
 ## [0.4.14] — 2026-10-10 — MPD reports in "Latest reports"
 
 > No migration.
